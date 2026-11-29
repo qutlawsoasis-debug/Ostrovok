@@ -95,6 +95,18 @@ pub struct Settings {
     /// тёплую тему «Кофе» уже предложили (включили один раз тем, у кого стояла тема по умолчанию)
     #[serde(default)]
     pub warm_offered: bool,
+    /// новогоднее настроение выключено (по умолчанию в сезон оно включено)
+    #[serde(default)]
+    pub ny_off: bool,
+    /// без снега на экране
+    #[serde(default)]
+    pub ny_no_snow: bool,
+    /// снег только на рабочем столе, не поверх программ
+    #[serde(default)]
+    pub ny_desk: bool,
+    /// без гирлянды над панелью задач
+    #[serde(default)]
+    pub ny_no_garland: bool,
     /// версия, которая запускалась в прошлый раз, — чтобы сказать «обновлено»
     #[serde(default)]
     pub last_version: String,

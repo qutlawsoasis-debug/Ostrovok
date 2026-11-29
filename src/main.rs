@@ -24,6 +24,7 @@ mod sys;
 mod voice;
 mod weather;
 mod free;
+mod winter;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Id, Pos2, Rect, RichText, Rounding, Sense, Stroke, Vec2};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -3327,6 +3328,21 @@ impl App {
         }
         self.hidden = !self.cfg.over_games && self.fs_now;
         quiet::set_in_game(self.fs_now);
+        // новогоднее настроение на всю Windows: снег и гирлянда (рисует отдельное окно, winter.rs)
+        {
+            use chrono::Datelike;
+            let d = chrono::Local::now();
+            // проверка: OSTROVOK_WINTER=1 — включить вне сезона, =0 — выключить, =garland — без снега
+            let test_ny = if test_mode() { std::env::var("OSTROVOK_WINTER").ok() } else { None };
+            let forced = test_ny.is_some();
+            winter::set(winter::Want {
+                on: !self.cfg.ny_off && test_ny.as_deref() != Some("0") && (forced || winter::season(d.month(), d.day())),
+                snow: !self.cfg.ny_no_snow && test_ny.as_deref() != Some("garland"),
+                desk_only: self.cfg.ny_desk,
+                garland: !self.cfg.ny_no_garland,
+                at: (ix, iy),
+            });
+        }
         let fg = sys::foreground_other();
         if fg != 0 {
             self.last_fg = fg;
@@ -3386,6 +3402,18 @@ impl App {
             // только тревога и часы — рядом с треком пилюля переполнилась бы
             v.push(Seg::Text(chrono::Local::now().format("%H:%M").to_string(), fg()));
             return v;
+        }
+        // последняя минута года — только отсчёт; первые минуты нового — поздравление
+        if !self.cfg.ny_off {
+            use chrono::{Datelike, Timelike};
+            let t = chrono::Local::now();
+            if let Some(left) = winter::last_seconds(t.month(), t.day(), t.hour(), t.minute(), t.second()) {
+                v.push(Seg::Text(format!("❄ до Нового года · {left}"), Color32::from_rgb(0xFF, 0xD2, 0x6B)));
+                return v;
+            }
+            if winter::greeting_time(t.month(), t.day(), t.hour(), t.minute()) {
+                v.push(Seg::Text("❄ С Новым годом!".into(), Color32::from_rgb(0xFF, 0xD2, 0x6B)));
+            }
         }
         let playing = self.media_now.as_ref().is_some_and(|m| m.playing);
         if self.media_now.is_some() && self.thumb.is_some() {
@@ -4802,7 +4830,11 @@ impl App {
             let t = chrono::Local::now();
             p.text(hero.min + vec2(2.0, -6.0), Align2::LEFT_TOP, t.format("%H:%M").to_string(), light(52.0), fg());
             let date = format!("{}, {} {}", DAYS[t.weekday().num_days_from_monday() as usize], t.day(), MONTHS[t.month0() as usize]);
-            p.text(hero.min + vec2(4.0, 60.0), Align2::LEFT_TOP, date, FontId::proportional(14.0), mix(dim(), fg(), 0.35));
+            let dr = p.text(hero.min + vec2(4.0, 60.0), Align2::LEFT_TOP, date, FontId::proportional(14.0), mix(dim(), fg(), 0.35));
+            // в сезон — сколько осталось до Нового года (или поздравление)
+            if let Some(ny) = winter::countdown_line(t.date_naive()).filter(|_| !self.cfg.ny_off) {
+                p.text(pos2(dr.right() + 10.0, dr.top()), Align2::LEFT_TOP, format!("❄ {ny}"), FontId::proportional(14.0), Color32::from_rgb(0xFF, 0xD2, 0x6B));
+            }
             // погода справа, тем же языком: крупная цифра, под ней одна строка
             let wr = Rect::from_min_max(pos2(hero.right() - 240.0, hero.top()), hero.max);
             let wresp = ui.interact(wr, ui.id().with("home-weather"), Sense::click());
@@ -7794,6 +7826,36 @@ impl App {
 
             // ── справа: поведение
             let ui = &mut c[1];
+            // новогоднее — только в сезон (20 ноября — 14 января)
+            let in_season = {
+                use chrono::Datelike;
+                let d = chrono::Local::now();
+                winter::season(d.month(), d.day()) || (test_mode() && std::env::var_os("OSTROVOK_WINTER").is_some())
+            };
+            if in_season {
+                head(ui, "НОВЫЙ ГОД");
+                let mut ny = !self.cfg.ny_off;
+                if switch_row(ui, &mut ny, "Новогоднее настроение", "снег и гирлянда на всём экране") {
+                    self.cfg.ny_off = !ny;
+                    self.cfg.save();
+                }
+                if ny {
+                    let mut snow = !self.cfg.ny_no_snow;
+                    if switch_row(ui, &mut snow, "Снег на экране", "мышь проходит сквозь; в играх не идёт") {
+                        self.cfg.ny_no_snow = !snow;
+                        self.cfg.save();
+                    }
+                    if snow && switch_row(ui, &mut self.cfg.ny_desk, "Снег только на рабочем столе", "не поверх программ") {
+                        self.cfg.save();
+                    }
+                    let mut garland = !self.cfg.ny_no_garland;
+                    if switch_row(ui, &mut garland, "Гирлянда над панелью задач", "") {
+                        self.cfg.ny_no_garland = !garland;
+                        self.cfg.save();
+                    }
+                }
+                ui.add_space(8.0);
+            }
             head(ui, "ПОВЕДЕНИЕ");
             if switch_row(ui, &mut self.cfg.lyrics, "Текст песен", "название трека уходит на lrclib.net") {
                 self.cfg.save();

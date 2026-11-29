@@ -1,0 +1,684 @@
+//! Новогоднее настроение на всю Windows: тихий снег с глубиной и тёплая гирлянда-нить над панелью задач.
+//!
+//! Рисует отдельное окно на мониторе острова: прозрачное (UpdateLayeredWindow — работает на любой
+//! видеокарте, без чёрного фона, который даёт прозрачное OpenGL-окно на AMD/Intel), сквозь него
+//! проходят щелчки и оно не берёт фокус.
+//! Рисование — на процессоре, но стираются только места, где что-то было:
+//! когда идёт одна гирлянда, окно сжимается до полосы над панелью задач и обновляется 12 раз в секунду.
+//! В полноэкранной игре, на экране блокировки и при выключенном настроении окна нет совсем, а поток спит.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Что хочет интерфейс острова (ставится каждый кадр, дёшево).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Want {
+    /// новогоднее настроение включено и сейчас сезон
+    pub on: bool,
+    pub snow: bool,
+    /// снег только когда активен рабочий стол (а не поверх программ)
+    pub desk_only: bool,
+    pub garland: bool,
+    /// точка на мониторе острова (пиксели экрана)
+    pub at: (i32, i32),
+}
+
+static WANT: Mutex<Want> = Mutex::new(Want { on: false, snow: false, desk_only: false, garland: false, at: (0, 0) });
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set(w: Want) {
+    if let Ok(mut cur) = WANT.lock() {
+        *cur = w;
+    }
+    if w.on && !STARTED.swap(true, Ordering::Relaxed) {
+        let _ = std::thread::Builder::new().name("winter".into()).spawn(run);
+    }
+}
+
+/// Новогодний сезон: с 20 ноября по 14 января (старый Новый год).
+pub fn season(month: u32, day: u32) -> bool {
+    (month == 11 && day >= 20) || month == 12 || (month == 1 && day <= 14)
+}
+
+/// Строка для главной: «до Нового года 33 дня», «Новый год — завтра», «С Новым годом!».
+pub fn countdown_line(date: chrono::NaiveDate) -> Option<String> {
+    use chrono::Datelike;
+    if !season(date.month(), date.day()) {
+        return None;
+    }
+    if date.month() == 1 {
+        return Some("С Новым годом!".into());
+    }
+    let ny = chrono::NaiveDate::from_ymd_opt(date.year() + 1, 1, 1)?;
+    let days = (ny - date).num_days();
+    Some(match days {
+        1 => "Новый год — завтра".into(),
+        n => format!("до Нового года {}", crate::count_ru(n as usize, ["день", "дня", "дней"])),
+    })
+}
+
+/// Обратный отсчёт в пилюле: секунды до полуночи в последнюю минуту 31 декабря.
+pub fn last_seconds(month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Option<u32> {
+    (month == 12 && day == 31 && hour == 23 && minute == 59).then(|| 60 - second)
+}
+
+/// «С Новым годом!» в пилюле: первые 10 минут 1 января.
+pub fn greeting_time(month: u32, day: u32, hour: u32, minute: u32) -> bool {
+    month == 1 && day == 1 && hour == 0 && minute < 10
+}
+
+// ---------------------------------------------------------------- рисование
+
+/// Холст: DIB-секция, пиксели BGRA с умноженной альфой. Координаты рисования — от левого верхнего
+/// угла монитора; холст может покрывать только полосу монитора (сдвиг oy).
+struct Canvas {
+    w: i32,
+    h: i32,
+    oy: i32,
+    px: *mut u32,
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    /// где рисовали в прошлом кадре (в координатах холста) — только это и стираем
+    dirty: Vec<[i32; 4]>,
+}
+
+impl Canvas {
+    fn new(w: i32, h: i32, oy: i32) -> Option<Canvas> {
+        unsafe {
+            let mut bi = BITMAPINFO::default();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB.0;
+            let dc = CreateCompatibleDC(HDC::default());
+            if dc.is_invalid() {
+                return None;
+            }
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let bmp = match CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, windows::Win32::Foundation::HANDLE::default(), 0) {
+                Ok(b) if !bits.is_null() => b,
+                Ok(b) => {
+                    let _ = DeleteObject(b);
+                    let _ = DeleteDC(dc);
+                    return None;
+                }
+                Err(_) => {
+                    let _ = DeleteDC(dc);
+                    return None;
+                }
+            };
+            let old = SelectObject(dc, bmp);
+            let px = bits as *mut u32;
+            std::ptr::write_bytes(px, 0, (w * h) as usize);
+            Some(Canvas { w, h, oy, px, dc, bmp, old, dirty: Vec::new() })
+        }
+    }
+
+    fn pixels(&mut self) -> &mut [u32] {
+        // SAFETY: px указывает на w*h пикселей DIB-секции, живущей вместе с холстом
+        unsafe { std::slice::from_raw_parts_mut(self.px, (self.w * self.h) as usize) }
+    }
+
+    /// Стирает всё нарисованное в прошлом кадре.
+    fn clear_dirty(&mut self) {
+        let mut rects = std::mem::take(&mut self.dirty);
+        let w = self.w as usize;
+        let px = self.pixels();
+        for [x0, y0, x1, y1] in &rects {
+            for y in *y0..*y1 {
+                let row = y as usize * w;
+                px[row + *x0 as usize..row + *x1 as usize].fill(0);
+            }
+        }
+        rects.clear();
+        self.dirty = rects;
+    }
+
+    /// Прямоугольник в координатах монитора → обрезанный по холсту; None — вне холста.
+    fn clip(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<[i32; 4]> {
+        let r = [
+            (x0.floor() as i32).max(0),
+            ((y0.floor() as i32) - self.oy).max(0),
+            (x1.ceil() as i32).min(self.w),
+            ((y1.ceil() as i32) - self.oy).min(self.h),
+        ];
+        (r[0] < r[2] && r[1] < r[3]).then_some(r)
+    }
+
+    fn mark(&mut self, r: [i32; 4]) {
+        self.dirty.push(r);
+    }
+
+    /// Наложить цвет (0…1) с непрозрачностью a поверх пикселя.
+    #[inline]
+    fn over(px: &mut u32, c: [f32; 3], a: f32) {
+        if a <= 0.002 {
+            return;
+        }
+        let a = a.min(1.0);
+        let d = *px;
+        let k = 1.0 - a;
+        let da = (d >> 24) as f32;
+        let dr = ((d >> 16) & 0xFF) as f32;
+        let dg = ((d >> 8) & 0xFF) as f32;
+        let db = (d & 0xFF) as f32;
+        let oa = (a * 255.0 + da * k).min(255.0) as u32;
+        let or = (c[0] * a * 255.0 + dr * k).min(255.0) as u32;
+        let og = (c[1] * a * 255.0 + dg * k).min(255.0) as u32;
+        let ob = (c[2] * a * 255.0 + db * k).min(255.0) as u32;
+        *px = (oa << 24) | (or << 16) | (og << 8) | ob;
+    }
+
+    /// Круг с мягким краем шириной soft.
+    fn disc(&mut self, cx: f32, cy: f32, r: f32, c: [f32; 3], a: f32, soft: f32) {
+        if a <= 0.004 {
+            return;
+        }
+        let e = r + soft + 1.0;
+        let Some(b) = self.clip(cx - e, cy - e, cx + e, cy + e) else { return };
+        self.mark(b);
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let dy = y as f32 + oy + 0.5 - cy;
+            for x in b[0]..b[2] {
+                let dx = x as f32 + 0.5 - cx;
+                let d = (dx * dx + dy * dy).sqrt();
+                let cov = ((r - d) / soft.max(0.5) + 0.5).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
+                }
+            }
+        }
+    }
+
+    /// Мягкое пятно с гауссовым спадом: видимый радиус около r, без резкого края.
+    fn blob(&mut self, cx: f32, cy: f32, r: f32, c: [f32; 3], a: f32) {
+        if a <= 0.004 {
+            return;
+        }
+        let e = r * 2.0;
+        let Some(b) = self.clip(cx - e, cy - e, cx + e, cy + e) else { return };
+        self.mark(b);
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let inv = 1.0 / (r * r);
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let dy = y as f32 + oy + 0.5 - cy;
+            for x in b[0]..b[2] {
+                let dx = x as f32 + 0.5 - cx;
+                let t2 = (dx * dx + dy * dy) * inv;
+                if t2 < 4.0 {
+                    Self::over(&mut px[y as usize * w + x as usize], c, a * (-1.8 * t2).exp());
+                }
+            }
+        }
+    }
+
+    fn free(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bmp);
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// Простой генератор случайных чисел (xorshift) — точность тут не нужна.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.next()
+    }
+}
+
+/// Снежинка. Три плана глубины: далёкие — мелкие, резкие и медленные; средние — мягкие;
+/// ближние — крупные размытые пятна «боке», будто снег у самого объектива.
+struct Flake {
+    x: f32,
+    y: f32,
+    r: f32,
+    vy: f32,
+    sway: f32,
+    freq: f32,
+    phase: f32,
+    a: f32,
+    /// 0 — далёкая, 1 — средняя, 2 — боке
+    layer: u8,
+}
+
+const SNOW: [f32; 3] = [0.96, 0.98, 1.0];
+
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Сцена в координатах монитора острова.
+struct Scene {
+    w: f32,
+    h: f32,
+    /// линия, над которой висит гирлянда: верх панели задач (или низ экрана)
+    line: f32,
+    s: f32,
+    flakes: Vec<Flake>,
+    light_seed: Vec<(f32, f32)>,
+    rng: Rng,
+    t: f32,
+}
+
+impl Scene {
+    fn new(w: i32, h: i32, line: i32) -> Scene {
+        let s = (h as f32 / 1080.0).clamp(1.0, 3.0);
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ ((w as u64) << 20) ^ h as u64);
+        let light_seed = (0..512).map(|_| (rng.range(0.5, 1.4), rng.range(0.0, std::f32::consts::TAU))).collect();
+        Scene { w: w as f32, h: h as f32, line: line as f32, s, flakes: Vec::new(), light_seed, rng, t: 0.0 }
+    }
+
+    fn target_flakes(&self) -> usize {
+        ((self.w * self.h) / (1920.0 * 1080.0) * 70.0) as usize
+    }
+
+    /// Нужна ли полноэкранная картинка (иначе хватит полосы у панели задач).
+    fn needs_full(&self, snowing: bool) -> bool {
+        snowing || !self.flakes.is_empty()
+    }
+
+    fn spawn_flake(&mut self) -> Flake {
+        let s = self.s;
+        let pick = self.rng.next();
+        let layer = if pick < 0.62 { 0 } else if pick < 0.94 { 1 } else { 2 };
+        let (r, a, vy, sway) = match layer {
+            0 => (self.rng.range(0.7, 1.1), self.rng.range(0.35, 0.6), self.rng.range(16.0, 26.0), self.rng.range(4.0, 10.0)),
+            1 => (self.rng.range(1.5, 2.2), self.rng.range(0.5, 0.75), self.rng.range(30.0, 46.0), self.rng.range(8.0, 18.0)),
+            _ => (self.rng.range(7.0, 12.0), self.rng.range(0.07, 0.13), self.rng.range(60.0, 90.0), self.rng.range(18.0, 34.0)),
+        };
+        Flake {
+            x: self.rng.range(-20.0, self.w + 20.0),
+            y: self.rng.range(-30.0 * s, -4.0),
+            r: r * s,
+            vy: vy * s,
+            sway: sway * s,
+            freq: self.rng.range(0.2, 0.6),
+            phase: self.rng.range(0.0, std::f32::consts::TAU),
+            a,
+            layer,
+        }
+    }
+
+    fn step(&mut self, dt: f32, snowing: bool) {
+        self.t += dt;
+        let s = self.s;
+        let target = self.target_flakes();
+        if snowing && self.flakes.len() < target {
+            // снегопад начинается постепенно, а не стеной
+            let n = ((target as f32 * dt / 5.0).ceil() as usize).min(target - self.flakes.len());
+            for _ in 0..n {
+                let f = self.spawn_flake();
+                self.flakes.push(f);
+            }
+        }
+        let wind = (7.0 * (self.t * 0.06).sin() + 4.0 * (self.t * 0.021 + 1.0).sin()) * s;
+        let (w, h, t) = (self.w, self.h, self.t);
+        self.flakes.retain_mut(|f| {
+            f.y += f.vy * dt;
+            // ближние сносит ветром сильнее — так видна глубина
+            let near = [0.5, 0.8, 1.4][f.layer as usize];
+            f.x += (wind * near + f.sway * f.freq * std::f32::consts::TAU * (f.freq * std::f32::consts::TAU * t + f.phase).cos() * 0.3) * dt;
+            f.y < h + 30.0 && f.x > -80.0 && f.x < w + 80.0
+        });
+    }
+
+    fn draw(&mut self, cv: &mut Canvas, garland: bool) {
+        cv.clear_dirty();
+        let s = self.s;
+        let (h, t) = (self.h, self.t);
+        for f in &self.flakes {
+            // появляются сверху и растворяются у низа экрана, а не обрываются
+            let fade = smooth(0.0, 90.0 * s, f.y) * (1.0 - smooth(h * 0.78, h, f.y));
+            match f.layer {
+                0 => {
+                    let glint = 0.85 + 0.15 * (t * 2.6 + f.phase).sin();
+                    cv.disc(f.x, f.y, f.r, SNOW, f.a * fade * glint, 0.9 * s);
+                }
+                _ => cv.blob(f.x, f.y, f.r, SNOW, f.a * fade),
+            }
+        }
+        if garland {
+            self.draw_garland(cv);
+        }
+    }
+
+    /// Гирлянда: тонкая нить с тёплыми огоньками-светлячками, длинными дугами над панелью задач.
+    /// Огоньки не мигают узорами, а дышат вразнобой, и изредка по нити медленно проходит тёплая волна.
+    fn draw_garland(&mut self, cv: &mut Canvas) {
+        let s = self.s;
+        let top = self.line - 30.0 * s;
+        let sag = 16.0 * s;
+        let n = (self.w / (320.0 * s)).round().max(1.0);
+        let span = self.w / n;
+        let wire_y = |x: f32| top + sag * (std::f32::consts::PI * ((x / span).fract())).sin();
+        // нить — едва заметная
+        if let Some(b) = cv.clip(0.0, top - 2.0, self.w, top + sag + 2.0) {
+            cv.mark(b);
+            let (w, oy) = (cv.w as usize, cv.oy as f32);
+            let th = 0.45 * s;
+            let px = cv.pixels();
+            for x in b[0]..b[2] {
+                let y0 = wire_y(x as f32 + 0.5);
+                for y in b[1]..b[3] {
+                    let d = (y as f32 + oy + 0.5 - y0).abs();
+                    let cov = (th + 0.5 - d).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        Canvas::over(&mut px[y as usize * w + x as usize], [0.08, 0.07, 0.05], 0.45 * cov);
+                    }
+                }
+            }
+        }
+        let step = 22.0 * s;
+        let count = (self.w / step) as usize + 1;
+        for i in 0..count {
+            let x = (i as f32 + 0.5) * step;
+            let y = wire_y(x) + 0.5 * s;
+            let (speed, phase) = self.light_seed[i % self.light_seed.len()];
+            let breathe = 0.7 + 0.3 * (self.t * speed + phase).sin();
+            let wave = ((x / (520.0 * s)) - self.t * 0.35).sin().max(0.0).powi(6);
+            let b = (breathe + 0.3 * wave).min(1.0);
+            cv.blob(x, y, 10.0 * s, [1.0, 0.62, 0.28], 0.16 * b);
+            cv.blob(x, y, 3.6 * s, [1.0, 0.80, 0.52], 0.42 * b);
+            cv.disc(x, y, 1.05 * s, [1.0, 0.96, 0.86], 0.95 * b, 0.6 * s);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- окно
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    DefWindowProcW(h, msg, wp, lp)
+}
+
+/// Окно создаётся, только когда есть что показать, и уничтожается в игре и при выключении:
+/// спрятанное, но живое окно «поверх всех» во время игры античиты могли бы принять за оверлей.
+/// От записи экрана его не прячем — обычное окно, снег виден и на скриншотах.
+fn create_window() -> Option<HWND> {
+    unsafe {
+        let inst = GetModuleHandleW(None).ok()?;
+        let wc = WNDCLASSW { lpfnWndProc: Some(wnd_proc), hInstance: HINSTANCE::from(inst), lpszClassName: w!("OstrovokWinter"), ..Default::default() };
+        // повторная регистрация после пересоздания окна вернёт 0 — класс уже есть, это не ошибка
+        RegisterClassW(&wc);
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            w!("OstrovokWinter"),
+            w!("Островок — зима"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            HINSTANCE::from(inst),
+            None,
+        )
+        .ok()
+    }
+}
+
+/// Монитор для точки и линия гирлянды относительно его верха.
+fn monitor(at: (i32, i32)) -> ([i32; 4], i32) {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let (m, wk) = (mi.rcMonitor, mi.rcWork);
+            // панель задач снизу — линия по её верху; иначе — низ экрана
+            let line = if wk.bottom < m.bottom && wk.left == m.left && wk.right == m.right { wk.bottom } else { m.bottom };
+            ([m.left, m.top, m.right, m.bottom], line - m.top)
+        } else {
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            ([0, 0, w, h], h)
+        }
+    }
+}
+
+fn desktop_active() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 32];
+        let n = GetClassNameW(fg, &mut buf) as usize;
+        matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW")
+    }
+}
+
+/// Экран заблокирован (на защищённом рабочем столе активного окна нет).
+fn screen_away() -> bool {
+    unsafe { GetForegroundWindow().0.is_null() }
+}
+
+/// Уничтожить окно и освободить холст.
+fn drop_window(hwnd: &mut Option<HWND>, canvas: &mut Option<Canvas>) {
+    if let Some(mut c) = canvas.take() {
+        c.free();
+    }
+    if let Some(h) = hwnd.take() {
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+fn run() {
+    let mut hwnd: Option<HWND> = None;
+    let mut canvas: Option<Canvas> = None;
+    let mut scene: Option<(Scene, [i32; 4], i32)> = None;
+    let mut shown = false;
+    let mut last = Instant::now();
+    let mut away_since: Option<Instant> = None;
+    let mut create_failed = false;
+    let mut game_at = Instant::now() - Duration::from_secs(1);
+    let mut game_any = false;
+    loop {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = DispatchMessageW(&msg);
+            }
+        }
+        let want = WANT.lock().map(|w| *w).unwrap_or_default();
+        // экран блокировки: короткие «нет активного окна» бывают и при переключении — ждём 2 с
+        let away = if screen_away() {
+            away_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2)
+        } else {
+            away_since = None;
+            false
+        };
+        // игра на любом мониторе — сразу, без задержки, которой интерфейс сглаживает мигание острова
+        // (опрос окон — два раза в секунду, не каждый кадр)
+        if game_at.elapsed() >= Duration::from_millis(500) {
+            game_at = Instant::now();
+            game_any = crate::sys::fullscreen_app_active();
+        }
+        let game = crate::quiet::in_game() || game_any;
+        let (mon, line) = monitor(want.at);
+        let (w, h) = (mon[2] - mon[0], mon[3] - mon[1]);
+        if !want.on || away || game || w <= 0 || h <= 0 {
+            drop_window(&mut hwnd, &mut canvas);
+            shown = false;
+            if !want.on {
+                // выключили — забываем сцену: при включении снег начнётся заново
+                scene = None;
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            last = Instant::now();
+            continue;
+        }
+        let desk_ok = !want.desk_only || desktop_active();
+        let snowing = want.snow && desk_ok;
+        if scene.as_ref().is_none_or(|(_, m, l)| *m != mon || *l != line) {
+            scene = Some((Scene::new(w, h, line), mon, line));
+        }
+        let Some((sc, _, _)) = scene.as_mut() else { continue };
+        if !desk_ok || !want.snow {
+            // «только на рабочем столе»: открыли программу — снег над ней не доигрывает минуту
+            sc.flakes.clear();
+        }
+        let dt = last.elapsed().as_secs_f32().min(0.1);
+        last = Instant::now();
+        sc.step(dt, snowing);
+        let full = sc.needs_full(snowing);
+        if !full && !want.garland {
+            drop_window(&mut hwnd, &mut canvas);
+            shown = false;
+            std::thread::sleep(Duration::from_millis(400));
+            continue;
+        }
+        // окно: весь монитор, когда идёт снег, иначе — полоса у панели задач (со свечением огоньков)
+        let (oy, ch) = if full {
+            (0, h)
+        } else {
+            let top = ((line as f32 - 52.0 * sc.s) as i32).clamp(0, (h - 1).max(0));
+            (top, ((line as f32 + 8.0 * sc.s) as i32).min(h) - top)
+        };
+        if hwnd.is_none() {
+            hwnd = create_window();
+            if hwnd.is_none() {
+                if !create_failed {
+                    crate::store::log_err("зима: не удалось создать окно");
+                    create_failed = true;
+                }
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+        }
+        let Some(win) = hwnd else { continue };
+        if canvas.as_ref().is_none_or(|c| c.w != w || c.h != ch || c.oy != oy) {
+            if let Some(mut c) = canvas.take() {
+                c.free();
+            }
+            canvas = Canvas::new(w, ch.max(1), oy);
+        }
+        let Some(cv) = canvas.as_mut() else {
+            std::thread::sleep(Duration::from_millis(1000));
+            continue;
+        };
+        sc.draw(cv, want.garland);
+        unsafe {
+            let screen = GetDC(None);
+            let pt = POINT { x: mon[0], y: mon[1] + oy };
+            let size = SIZE { cx: cv.w, cy: cv.h };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+            let _ = UpdateLayeredWindow(win, screen, Some(&pt), Some(&size), cv.dc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
+            ReleaseDC(None, screen);
+            if !shown {
+                let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
+                shown = true;
+            }
+        }
+        let frame = if full { Duration::from_millis(40) } else { Duration::from_millis(80) };
+        std::thread::sleep(frame.saturating_sub(last.elapsed()));
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_bounds() {
+        assert!(!season(11, 19));
+        assert!(season(11, 20));
+        assert!(season(12, 31));
+        assert!(season(1, 14));
+        assert!(!season(1, 15));
+        assert!(!season(7, 1));
+    }
+
+    #[test]
+    fn countdown_text() {
+        let d = |m, day| chrono::NaiveDate::from_ymd_opt(2026, m, day).unwrap();
+        assert_eq!(countdown_line(d(11, 29)).as_deref(), Some("до Нового года 33 дня"));
+        assert_eq!(countdown_line(d(12, 30)).as_deref(), Some("до Нового года 2 дня"));
+        assert_eq!(countdown_line(d(12, 31)).as_deref(), Some("Новый год — завтра"));
+        assert_eq!(countdown_line(d(12, 11)).as_deref(), Some("до Нового года 21 день"));
+        assert_eq!(countdown_line(d(1, 3)).as_deref(), Some("С Новым годом!"));
+        assert_eq!(countdown_line(d(11, 1)), None);
+    }
+
+    #[test]
+    fn last_minute() {
+        assert_eq!(last_seconds(12, 31, 23, 59, 50), Some(10));
+        assert_eq!(last_seconds(12, 31, 23, 59, 0), Some(60));
+        assert_eq!(last_seconds(12, 31, 23, 58, 59), None);
+        assert!(greeting_time(1, 1, 0, 9));
+        assert!(!greeting_time(1, 1, 0, 10));
+    }
+
+    #[test]
+    fn snow_starts_gently_and_clears() {
+        let mut sc = Scene::new(400, 300, 260);
+        sc.step(1.0 / 25.0, true);
+        assert!(sc.flakes.len() < sc.target_flakes().max(2), "снегопад начинается постепенно");
+        for _ in 0..25 * 20 {
+            sc.step(1.0 / 25.0, true);
+        }
+        assert!(!sc.flakes.is_empty());
+        assert!(sc.flakes.len() <= sc.target_flakes());
+        // снег выключили — снежинки долетают и окно может сжаться до полосы гирлянды
+        for _ in 0..25 * 120 {
+            sc.step(1.0 / 25.0, false);
+        }
+        assert!(sc.flakes.is_empty());
+        assert!(!sc.needs_full(false));
+    }
+}
+
+#[cfg(test)]
+mod render_dump {
+    use super::*;
+
+    /// Рисует полосу гирлянды поверх серого фона в PNG (OSTROVOK_DUMP=путь) — для глазной проверки.
+    #[test]
+    #[ignore]
+    fn dump_garland() {
+        let Some(path) = std::env::var_os("OSTROVOK_DUMP") else { return };
+        let (w, h, line) = (900, 120, 110);
+        let mut sc = Scene::new(w, 1080, line);
+        sc.t = 3.0;
+        let mut cv = Canvas::new(w, h, 0).unwrap();
+        sc.draw(&mut cv, true);
+        let mut img = image::RgbImage::new(w as u32, h as u32);
+        let mut bad = 0;
+        for (i, p) in cv.pixels().iter().enumerate() {
+            let (a, r, g, b) = ((p >> 24) & 255, (p >> 16) & 255, (p >> 8) & 255, p & 255);
+            if r > a || g > a || b > a {
+                bad += 1;
+            }
+            let bg = if (i % w as usize) < 450 { 30 } else { 200 };
+            let mix = |c: u32| (c + bg * (255 - a) / 255).min(255) as u8;
+            img.put_pixel((i % w as usize) as u32, (i / w as usize) as u32, image::Rgb([mix(r), mix(g), mix(b)]));
+        }
+        img.save(path).unwrap();
+        assert_eq!(bad, 0, "цвет больше альфы — неверная умноженная альфа");
+    }
+}

@@ -2467,7 +2467,7 @@ dependencies = [
 
 [[package]]
 name = "ostrovok"
-version = "0.1.99"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "bzip2-rs",
