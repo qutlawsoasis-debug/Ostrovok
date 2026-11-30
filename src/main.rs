@@ -9564,7 +9564,7 @@ impl eframe::App for App {
                     let unit = |c: [u8; 3], a: f32| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, a];
                     let glow = match (self.glow, self.album.filter(|_| playing_now)) {
                         (Some((c, at)), _) if at.elapsed().as_secs_f32() < 1.3 => unit([c.r(), c.g(), c.b()], 0.9 * (1.0 - at.elapsed().as_secs_f32() / 1.3).powi(3)),
-                        (_, Some(c)) => unit(c, 0.30 + 0.12 * (self.drip_phase * 0.7).sin() + 0.28 * self.beat),
+                        (_, Some(c)) => unit(c, 0.16 + 0.05 * (self.drip_phase * 0.7).sin() + 0.14 * self.beat),
                         _ => [0.0; 4],
                     };
                     let light_at = cursor_win.unwrap_or(rect.center() + vec2(-200.0, -300.0));

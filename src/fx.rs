@@ -104,9 +104,10 @@ void main() {
     // с резкой границей внизу. Квадрат smoothstep даёт длинный мягкий хвост без «плато».
     float wide = smoothstep(26.0, 0.0, map(p - vec2(0.0, 6.0)));
     float shadow = 0.16 * wide * wide + 0.16 * smoothstep(5.0, 0.0, map(p - vec2(0.0, 1.5)));
-    float halo = u_glow.a * exp(-max(d, 0.0) / 11.0);
-    vec3 outside = u_glow.rgb * halo * 0.85;
-    float outside_a = clamp(shadow + halo * 0.55, 0.0, 1.0);
+    // свечение — тонкое, прижато к кромке: широкий плотный ореол выглядел дёшево
+    float halo = u_glow.a * exp(-max(d, 0.0) / 4.0);
+    vec3 outside = u_glow.rgb * halo * 0.6;
+    float outside_a = clamp(shadow + halo * 0.35, 0.0, 1.0);
     if (body <= 0.0) { o = vec4(outside, outside_a); return; }
 
     // толстое литое стекло: кромка скруглена по дуге, у каждой точки своя «высота» и наклон
@@ -150,7 +151,7 @@ void main() {
     col += vec3(1.0) * 0.05 * pow(ndh, 9.0);
     col += vec3(1.0) * smoothstep(2.0, 0.0, -d) * (u_rim + 0.24 * toward * toward);
     col += vec3(1.0) * 0.08 * pow(1.0 - N.z, 2.5);
-    col += u_glow.rgb * u_glow.a * pow(t, 3.0) * 0.5;
+    col += u_glow.rgb * u_glow.a * pow(t, 4.0) * 0.3;
 
     // световая полоса, пробегающая по корпусу при раскрытии и наведении
     if (u_sheen > 0.0 && u_sheen < 1.0) {
