@@ -224,6 +224,62 @@ impl Canvas {
         }
     }
 
+    /// Снежинка-кристалл с центром (cx, cy): шесть лучей длины len, на крупных — по две пары веточек.
+    /// Снежинка симметрична, поэтому каждый пиксель сводится к сектору одного луча (угол по модулю 60°,
+    /// отражение по оси луча) — и проверяется только против трёх отрезков, а не тридцати.
+    #[allow(clippy::too_many_arguments)]
+    fn crystal(&mut self, cx: f32, cy: f32, len: f32, rot: f32, branchy: bool, width: f32, c: [f32; 3], a: f32) {
+        if a <= 0.004 {
+            return;
+        }
+        let reach = len + width + 1.0;
+        let Some(b) = self.clip(cx - reach, cy - reach, cx + reach, cy + reach) else { return };
+        self.mark(b);
+        let (bs, bc) = 0.85f32.sin_cos();
+        let mut segs = [[0.0, 0.0, len, 0.0]; 3];
+        let mut n = 1;
+        if branchy {
+            for (at, bl) in [(0.5, 0.34), (0.78, 0.2)] {
+                segs[n] = [len * at, 0.0, len * at + bc * len * bl, bs * len * bl];
+                n += 1;
+            }
+        }
+        let segs = &segs[..n];
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let half = width * 0.5;
+        let reach2 = reach * reach;
+        const SECTOR: f32 = std::f32::consts::FRAC_PI_3;
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let py = y as f32 + oy + 0.5 - cy;
+            for x in b[0]..b[2] {
+                let qx0 = x as f32 + 0.5 - cx;
+                let r2 = qx0 * qx0 + py * py;
+                if r2 > reach2 {
+                    continue;
+                }
+                let r = r2.sqrt();
+                let mut ang = py.atan2(qx0) - rot;
+                ang -= (ang / SECTOR).round() * SECTOR;
+                let (sn, cs) = ang.abs().sin_cos();
+                let (lx, ly) = (r * cs, r * sn);
+                let mut d = f32::MAX;
+                for g in segs {
+                    let (ex, ey) = (g[2] - g[0], g[3] - g[1]);
+                    let (qx, qy) = (lx - g[0], ly - g[1]);
+                    let l2 = ex * ex + ey * ey;
+                    let t = if l2 > 0.0 { ((qx * ex + qy * ey) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                    let (dx, dy) = (qx - ex * t, qy - ey * t);
+                    d = d.min(dx * dx + dy * dy);
+                }
+                let cov = (half + 0.5 - d.sqrt()).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
+                }
+            }
+        }
+    }
+
     fn free(&mut self) {
         unsafe {
             SelectObject(self.dc, self.old);
@@ -248,22 +304,23 @@ impl Rng {
     }
 }
 
-/// Снежинка. Три плана глубины: далёкие — мелкие, резкие и медленные; средние — мягкие;
-/// ближние — крупные размытые пятна «боке», будто снег у самого объектива.
+/// Снежинка-кристалл: шесть лучей с веточками, медленно поворачивается на лету.
+/// Мелкие — простые звёздочки, крупные — с веточками; крупные падают быстрее и сильнее сносятся ветром.
 struct Flake {
     x: f32,
     y: f32,
-    r: f32,
+    /// длина луча
+    len: f32,
     vy: f32,
     sway: f32,
     freq: f32,
     phase: f32,
     a: f32,
-    /// 0 — далёкая, 1 — средняя, 2 — боке
-    layer: u8,
+    rot: f32,
+    spin: f32,
 }
 
-const SNOW: [f32; 3] = [0.96, 0.98, 1.0];
+const SNOW: [f32; 3] = [0.93, 0.97, 1.0];
 
 fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -292,7 +349,7 @@ impl Scene {
     }
 
     fn target_flakes(&self) -> usize {
-        ((self.w * self.h) / (1920.0 * 1080.0) * 70.0) as usize
+        ((self.w * self.h) / (1920.0 * 1080.0) * 34.0) as usize
     }
 
     /// Нужна ли полноэкранная картинка (иначе хватит полосы у панели задач).
@@ -302,23 +359,21 @@ impl Scene {
 
     fn spawn_flake(&mut self) -> Flake {
         let s = self.s;
-        let pick = self.rng.next();
-        let layer = if pick < 0.62 { 0 } else if pick < 0.94 { 1 } else { 2 };
-        let (r, a, vy, sway) = match layer {
-            0 => (self.rng.range(0.7, 1.1), self.rng.range(0.35, 0.6), self.rng.range(16.0, 26.0), self.rng.range(4.0, 10.0)),
-            1 => (self.rng.range(1.5, 2.2), self.rng.range(0.5, 0.75), self.rng.range(30.0, 46.0), self.rng.range(8.0, 18.0)),
-            _ => (self.rng.range(7.0, 12.0), self.rng.range(0.07, 0.13), self.rng.range(60.0, 90.0), self.rng.range(18.0, 34.0)),
-        };
+        // размер: больше мелких, крупные редки
+        let k = self.rng.next().powf(1.6);
+        let len = 3.2 + 7.5 * k;
+        let spin = self.rng.range(0.15, 0.6) * if self.rng.next() < 0.5 { -1.0 } else { 1.0 };
         Flake {
             x: self.rng.range(-20.0, self.w + 20.0),
-            y: self.rng.range(-30.0 * s, -4.0),
-            r: r * s,
-            vy: vy * s,
-            sway: sway * s,
-            freq: self.rng.range(0.2, 0.6),
+            y: self.rng.range(-30.0 * s, -10.0),
+            len: len * s,
+            vy: (18.0 + 26.0 * k) * s * self.rng.range(0.9, 1.1),
+            sway: self.rng.range(8.0, 22.0) * s,
+            freq: self.rng.range(0.15, 0.45),
             phase: self.rng.range(0.0, std::f32::consts::TAU),
-            a,
-            layer,
+            a: 0.5 + 0.35 * k,
+            rot: self.rng.range(0.0, std::f32::consts::TAU),
+            spin,
         }
     }
 
@@ -338,8 +393,9 @@ impl Scene {
         let (w, h, t) = (self.w, self.h, self.t);
         self.flakes.retain_mut(|f| {
             f.y += f.vy * dt;
-            // ближние сносит ветром сильнее — так видна глубина
-            let near = [0.5, 0.8, 1.4][f.layer as usize];
+            // крупные (ближние) сносит ветром сильнее — так видна глубина
+            let near = 0.5 + f.len / (10.7 * s);
+            f.rot += f.spin * dt;
             f.x += (wind * near + f.sway * f.freq * std::f32::consts::TAU * (f.freq * std::f32::consts::TAU * t + f.phase).cos() * 0.3) * dt;
             f.y < h + 30.0 && f.x > -80.0 && f.x < w + 80.0
         });
@@ -348,17 +404,18 @@ impl Scene {
     fn draw(&mut self, cv: &mut Canvas, garland: bool) {
         cv.clear_dirty();
         let s = self.s;
-        let (h, t) = (self.h, self.t);
+        let h = self.h;
         for f in &self.flakes {
             // появляются сверху и растворяются у низа экрана, а не обрываются
-            let fade = smooth(0.0, 90.0 * s, f.y) * (1.0 - smooth(h * 0.78, h, f.y));
-            match f.layer {
-                0 => {
-                    let glint = 0.85 + 0.15 * (t * 2.6 + f.phase).sin();
-                    cv.disc(f.x, f.y, f.r, SNOW, f.a * fade * glint, 0.9 * s);
-                }
-                _ => cv.blob(f.x, f.y, f.r, SNOW, f.a * fade),
+            let fade = smooth(0.0, 90.0 * s, f.y) * (1.0 - smooth(h * 0.8, h, f.y));
+            if fade <= 0.01 {
+                continue;
             }
+            // лёгкий ореол — снежинка светится, а не выглядит вырезанной
+            cv.blob(f.x, f.y, f.len * 0.8, SNOW, 0.07 * f.a * fade);
+            let width = (0.55 + f.len * 0.035) * s.sqrt();
+            cv.crystal(f.x, f.y, f.len, f.rot, f.len > 5.0 * s, width, SNOW, f.a * fade);
+            cv.disc(f.x, f.y, width * 0.9, SNOW, f.a * fade, 0.6);
         }
         if garland {
             self.draw_garland(cv);
@@ -515,7 +572,8 @@ fn run() {
         // (опрос окон — два раза в секунду, не каждый кадр)
         if game_at.elapsed() >= Duration::from_millis(500) {
             game_at = Instant::now();
-            game_any = crate::sys::fullscreen_app_active();
+            // (тестовая копия на втором мониторе снимается и при игре на основном)
+            game_any = !crate::test_mode() && crate::sys::fullscreen_app_active();
         }
         let game = crate::quiet::in_game() || game_any;
         let (mon, line) = monitor(want.at);
@@ -594,7 +652,7 @@ fn run() {
                 shown = true;
             }
         }
-        let frame = if full { Duration::from_millis(40) } else { Duration::from_millis(80) };
+        let frame = if full { Duration::from_millis(50) } else { Duration::from_millis(80) };
         std::thread::sleep(frame.saturating_sub(last.elapsed()));
     }
 }
@@ -680,5 +738,40 @@ mod render_dump {
         }
         img.save(path).unwrap();
         assert_eq!(bad, 0, "цвет больше альфы — неверная умноженная альфа");
+    }
+}
+
+#[cfg(test)]
+mod snow_dump {
+    use super::*;
+
+    /// Крупный план снежинок поверх тёмного и светлого фона в PNG (OSTROVOK_DUMP_SNOW=путь).
+    #[test]
+    #[ignore]
+    fn dump_snow() {
+        let Some(path) = std::env::var_os("OSTROVOK_DUMP_SNOW") else { return };
+        let (w, h) = (600, 300);
+        let mut sc = Scene::new(w, 1080, 1080);
+        for i in 0..12 {
+            let mut f = sc.spawn_flake();
+            f.x = 50.0 + (i % 6) as f32 * 100.0;
+            f.y = 300.0 + (i / 6) as f32 * 150.0 - 225.0 + 300.0;
+            f.len = (3.2 + 7.5 * (i as f32 / 11.0)) * sc.s;
+            f.a = 0.5 + 0.35 * (i as f32 / 11.0);
+            sc.flakes.push(f);
+        }
+        for f in &mut sc.flakes {
+            f.y -= 300.0;
+        }
+        let mut cv = Canvas::new(w, h, 0).unwrap();
+        sc.draw(&mut cv, false);
+        let mut img = image::RgbImage::new(w as u32, h as u32);
+        for (i, p) in cv.pixels().iter().enumerate() {
+            let (a, r, g, b) = ((p >> 24) & 255, (p >> 16) & 255, (p >> 8) & 255, p & 255);
+            let bg = if (i / w as usize) < 150 { 28 } else { 70 };
+            let mix = |c: u32| (c + bg * (255 - a) / 255).min(255) as u8;
+            img.put_pixel((i % w as usize) as u32, (i / w as usize) as u32, image::Rgb([mix(r), mix(g), mix(b)]));
+        }
+        img.save(path).unwrap();
     }
 }
