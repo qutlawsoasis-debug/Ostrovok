@@ -850,6 +850,11 @@ struct App {
     tab_dir: f32,
     mode_seen: Mode,
     mode_at: Instant,
+    last_active: Instant,
+    unread_seen: usize,
+    track_seen: String,
+    slim_k: f32,
+    slim_demo: bool,
 
     meter: sys::CpuMeter,
     stats: sys::Stats,
@@ -1148,6 +1153,11 @@ impl App {
             tab_dir: 1.0,
             mode_seen: Mode::Pill,
             mode_at: now,
+            last_active: now,
+            unread_seen: 0,
+            track_seen: String::new(),
+            slim_k: 0.0,
+            slim_demo: test_mode() && std::env::var_os("OSTROVOK_SLIM").is_some(),
             meter: sys::CpuMeter::default(),
             stats: sys::Stats::default(),
             stats_at: now,
@@ -2341,11 +2351,24 @@ impl App {
             let forced = test_ny.is_some();
             winter::set(winter::Want {
                 on: !self.cfg.ny_off && test_ny.as_deref() != Some("0") && (forced || winter::season(d.month(), d.day())),
-                snow: !self.cfg.ny_no_snow && test_ny.as_deref() != Some("garland"),
+                snow: !self.cfg.ny_no_snow && test_ny.as_deref() != Some("garland") && test_ny.as_deref() != Some("winsnow"),
                 desk_only: self.cfg.ny_desk,
+                win_snow: !self.cfg.ny_no_win_snow && test_ny.as_deref() != Some("garland"),
                 garland: !self.cfg.ny_no_garland,
                 at: (ix, iy),
             });
+        }
+        // пробуждаем островок из тонкой полоски при новом сообщении или смене трека
+        if self.inbox_unread > self.unread_seen {
+            self.last_active = now;
+        }
+        self.unread_seen = self.inbox_unread;
+        let cur_track = self.media_now.as_ref().filter(|m| m.playing).map(|m| m.title.as_str()).unwrap_or("");
+        if !cur_track.is_empty() && cur_track != self.track_seen {
+            self.last_active = now;
+        }
+        if cur_track != self.track_seen {
+            self.track_seen = cur_track.to_string();
         }
         let fg = sys::foreground_other();
         if fg != 0 {
@@ -3616,7 +3639,7 @@ impl App {
             let tone = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
             p.text(pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, pult::battery_glyph(b.pct, b.charging), FontId::proportional(20.0), tone);
             p.text(pos2(r.left() + 44.0, r.top() + 15.0), Align2::LEFT_CENTER, format!("Батарея · {}%", b.pct), semi(12.5), fg());
-            p.text(pos2(r.left() + 44.0, r.top() + 31.0), Align2::LEFT_CENTER, pult::battery_status(b), FontId::proportional(10.5), dim());
+            p.text(pos2(r.left() + 44.0, r.top() + 31.0), Align2::LEFT_CENTER, fit_text(&p, &pult::battery_status(b), FontId::proportional(10.5), (r.width() - 174.0).max(40.0)), FontId::proportional(10.5), dim());
             let bar = Rect::from_min_size(pos2(r.right() - 120.0, r.center().y - 3.0), vec2(104.0, 6.0));
             p.rect_filled(bar, Rounding::same(3.0), rgba(255, 255, 255, 26));
             p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * b.pct as f32 / 100.0, 6.0)), Rounding::same(3.0), tone);
@@ -3640,7 +3663,8 @@ impl App {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
             glass_chip(&p, r, R_ROW, 0.35);
             p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, pult::device_glyph(&d.name), FontId::proportional(14.0), accent());
-            let name: String = d.name.chars().take(34).collect();
+            let name_w = (r.width() - 38.0 - if d.battery.is_some() { 102.0 } else { 14.0 }).max(40.0);
+            let name = fit_text(&p, &d.name, FontId::proportional(12.5), name_w);
             p.text(pos2(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(12.5), fg());
             if let Some(pct) = d.battery {
                 let rgb = battery_rgb(pct, false);
@@ -3861,11 +3885,12 @@ impl App {
         ui.add_space(2.0);
         let rows = if scanned { game::rows(&culprits, disk_free, disk_total) } else { Vec::new() };
         let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), game::LIST_HEAD_H), Sense::hover());
-        p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "\u{E7BA}  Что может мешать игре", semi(12.5), dim());
+        let head_g = p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "\u{E7BA}  Что может мешать игре", semi(12.5), dim());
         let mut right_x = h.right() - 4.0;
         if disk_total > 0.0 {
             let low = game::low_disk(disk_free, disk_total);
-            let t = p.text(pos2(right_x, h.center().y), Align2::RIGHT_CENTER, format!("Диск C: свободно {disk_free:.0} ГБ"), small.clone(), if low { orange } else { dim() });
+            let txt = fit_text(&p, &format!("Диск C: свободно {disk_free:.0} ГБ"), small.clone(), (right_x - head_g.right() - 16.0).max(60.0));
+            let t = p.text(pos2(right_x, h.center().y), Align2::RIGHT_CENTER, txt, small.clone(), if low { orange } else { dim() });
             right_x = t.left() - 14.0;
         }
         if rows.len() > game::MAX_ROWS {
@@ -4641,12 +4666,12 @@ impl App {
                 count_ru(n as usize, ["день", "дня", "дней"])
             ),
         };
-        p.text(pos2(card.left() + 68.0, card.top() + 35.0), Align2::LEFT_TOP, sub, FontId::proportional(11.5), dim());
+        p.text(pos2(card.left() + 68.0, card.top() + 35.0), Align2::LEFT_TOP, fit_text(&p, &sub, FontId::proportional(11.5), (card.width() * 0.5 - 76.0).max(60.0)), FontId::proportional(11.5), dim());
         // ── солнце: дуга от восхода к закату и точка «сейчас»
         let hm = |s: &str| s.split_once(':').and_then(|(h, m)| Some(h.trim().parse::<f32>().ok()? + m.trim().parse::<f32>().ok()? / 60.0));
         let (Some(rise), Some(set)) = (hm(&w.sunrise), hm(&w.sunset)) else {
             // полярный день или ночь: времени восхода/заката нет
-            p.text(pos2(card.right() - 24.0, card.center().y), Align2::RIGHT_CENTER, "солнце сегодня не восходит или не заходит", FontId::proportional(11.5), dim());
+            p.text(pos2(card.right() - 18.0, card.center().y), Align2::RIGHT_CENTER, fit_text(&p, "полярный день / ночь", FontId::proportional(11.5), card.width() * 0.44), FontId::proportional(11.5), dim());
             return;
         };
         let arc = Rect::from_min_max(pos2(card.center().x + 40.0, card.top() + 12.0), pos2(card.right() - 20.0, card.bottom() - 18.0));
@@ -5244,34 +5269,92 @@ impl App {
         self.hint_until = Instant::now();
     }
 
-    /// Настройки в две колонки: слева вид и данные, справа — поведение переключателями.
+    /// Настройки: сбалансированная двухколоночная сетка из сгруппированных карточек с единым подвалом.
     fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let head = |ui: &mut egui::Ui, text: &str| {
-            ui.label(RichText::new(text).font(semi(11.5)).color(dim()));
-        };
         let mut check_update = false;
-        ui.columns(2, |c| {
-            // ── слева: вид
-            let ui = &mut c[0];
-            ui.set_max_width(ui.available_width() - 10.0);
-            head(ui, "ТЕМА");
-            ui.horizontal(|ui| {
+        let head = |ui: &mut egui::Ui, text: &str| {
+            ui.add_space(1.0);
+            ui.label(RichText::new(text).font(semi(11.0)).color(rgba(244, 246, 250, 128)));
+            ui.add_space(4.0);
+        };
+        let group = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+            egui::Frame::none()
+                .fill(rgba(255, 255, 255, 7))
+                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, 16)))
+                .rounding(Rounding::same(13.0))
+                .inner_margin(egui::Margin::symmetric(13.0, 2.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    add(ui);
+                });
+        };
+        let div = |ui: &mut egui::Ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
+        };
+        let action_btn = |ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32, enabled: bool, danger: bool| -> egui::Response {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, h), if enabled { Sense::click() } else { Sense::hover() });
+            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered() && enabled, 0.10);
+            let p = ui.painter();
+            let (fill, border, text_c) = if !enabled {
+                (rgba(255, 255, 255, 6), rgba(255, 255, 255, 10), rgba(244, 246, 250, 72))
+            } else if danger {
+                (mix_a(rgba(255, 255, 255, 10), rgba(235, 87, 87, 46), hov), mix_a(rgba(255, 255, 255, 18), rgba(255, 120, 120, 90), hov), mix(dim(), Color32::from_rgb(0xFF, 0xA8, 0xA8), hov))
+            } else {
+                (rgba(255, 255, 255, (11.0 + 11.0 * hov) as u8), rgba(255, 255, 255, (18.0 + 18.0 * hov) as u8), mix(dim(), fg(), 0.72 + 0.28 * hov))
+            };
+            p.rect_filled(r, Rounding::same(8.0), fill);
+            p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
+            p.text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), text_c);
+            resp
+        };
+        let in_season = {
+            use chrono::Datelike;
+            let d = chrono::Local::now();
+            winter::season(d.month(), d.day()) || (test_mode() && std::env::var_os("OSTROVOK_WINTER").is_some())
+        };
+        let state = self.upd.lock().unwrap().clone();
+        let total_w = ui.available_width();
+        let gap = 12.0;
+        let col_w = ((total_w - gap) * 0.5).floor();
+        let col_top = ui.cursor().min;
+
+        // ── ЛЕВАЯ КОЛОНКА: Внешний вид, Зима, Установка
+        let left_y;
+        {
+            let rect = Rect::from_min_size(pos2(col_top.x, col_top.y), vec2(col_w, 800.0));
+            let mut l = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let ui = &mut l;
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            head(ui, "Внешний вид");
+            group(ui, &mut |ui| {
+                // Тема: подпись слева, свотчи и компактное название справа
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Тема", semi(12.5), fg());
                 let cur = THEME.load(Ordering::Relaxed);
                 let mut hovered: Option<usize> = std::env::var("OSTROVOK_THEMEHOVER").ok().filter(|_| test_mode()).and_then(|v| v.parse().ok());
+                let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(11.0), fg()).size().x).fold(0.0, f32::max);
+                let pill_w = name_w + 18.0;
+                let pill_r = Rect::from_center_size(pos2(r.right() - pill_w * 0.5, r.center().y), vec2(pill_w, 22.0));
+                let step = 22.0;
+                let dots_right = pill_r.left() - 10.0;
+                let dots_left = dots_right - (THEMES.len() as f32 - 1.0) * step;
                 for (i, t) in THEMES.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(27.0, 30.0), Sense::click());
+                    let cx = dots_left + i as f32 * step;
+                    let dr = Rect::from_center_size(pos2(cx, r.center().y), vec2(20.0, 24.0));
+                    let resp = ui.interact(dr, ui.id().with(("th", i)), Sense::click()).on_hover_text(t.name);
                     if resp.hovered() {
                         hovered = Some(i);
                     }
-                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
+                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
                     let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), i == cur, 0.14);
                     let col = Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]);
-                    // кружок показывает и акцент, и оттенок стекла
                     let [gr, gg, gb] = glass_shade(t.glass);
-                    ui.painter().circle_filled(r.center(), 10.0 + hov, Color32::from_rgb(gr, gg, gb));
-                    ui.painter().circle_filled(r.center(), 6.5 + hov, col);
-                    if sel > 0.0 {
-                        ui.painter().circle_stroke(r.center(), 12.5, Stroke::new(1.6_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (sel * 255.0) as u8)));
+                    ui.painter().circle_filled(dr.center(), 7.5 + 0.8 * hov, Color32::from_rgb(gr, gg, gb));
+                    ui.painter().circle_filled(dr.center(), 5.0 + 0.6 * hov, col);
+                    if sel > 0.01 {
+                        ui.painter().circle_stroke(dr.center(), 9.2, Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (sel * 230.0) as u8)));
                     }
                     if resp.clicked() {
                         THEME.store(i, Ordering::Relaxed);
@@ -5279,241 +5362,301 @@ impl App {
                         self.cfg.save();
                     }
                 }
-                // мини-пилюля: как остров будет выглядеть в теме под курсором (или в выбранной)
-                ui.add_space(2.0);
                 let idx = theme_preview_idx(hovered, cur);
                 let t = &THEMES[idx];
-                // ширина — под самое длинное название, чтобы пилюля не прыгала и не вылезала из колонки
-                let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(11.5), fg()).size().x).fold(0.0, f32::max);
-                let (r, _) = ui.allocate_exact_size(vec2(theme_preview_w(name_w).min(ui.available_width()), 28.0), Sense::hover());
-                let fade = |key: &str, v: u8| ui.ctx().animate_value_with_time(ui.id().with(("tp", key)), v as f32, 0.18) as u8;
-                let [gr, gg, gb] = t.glass;
-                let glass = Color32::from_rgb(fade("gr", gr), fade("gg", gg), fade("gb", gb));
-                let a = Color32::from_rgb(fade("ar", t.accent[0]), fade("ag", t.accent[1]), fade("ab", t.accent[2]));
+                let a = Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]);
                 let p = ui.painter();
-                p.rect_filled(r, Rounding::same(14.0), glass);
-                p.rect_stroke(r, Rounding::same(14.0), Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 150)));
-                for dx in [11.0, 18.0] {
-                    p.rect_filled(Rect::from_center_size(pos2(r.left() + dx, r.center().y), vec2(3.5, 7.0)), Rounding::same(1.8), Color32::WHITE);
-                }
-                p.text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, t.name, semi(11.5), a);
-            });
-            ui.add_space(4.0);
-            head(ui, "ПЕРСОНАЖ");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for (i, name) in ["Глазки", "Робот", "Кот", "Призрак", "Слайм", "Лисёнок"].into_iter().enumerate() {
+                p.rect_filled(pill_r, Rounding::same(11.0), rgba(255, 255, 255, 10));
+                p.rect_stroke(pill_r, Rounding::same(11.0), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 80)));
+                p.text(pill_r.center(), Align2::CENTER_CENTER, t.name, semi(11.0), mix(fg(), a, 0.65));
+
+                div(ui);
+
+                // Персонаж: единый сегментированный переключатель в одну строку
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.top() + 13.0), Align2::LEFT_CENTER, "Персонаж", semi(12.5), fg());
+                let seg_r = Rect::from_min_max(pos2(r.left(), r.bottom() - 31.0), pos2(r.right(), r.bottom() - 6.0));
+                ui.painter().rect_filled(seg_r, Rounding::same(8.0), rgba(0, 0, 0, 58));
+                ui.painter().rect_stroke(seg_r, Rounding::same(8.0), Stroke::new(1.0_f32, rgba(255, 255, 255, 12)));
+                let names = ["Глазки", "Робот", "Кот", "Призрак", "Слайм", "Лисёнок"];
+                let inner_seg = seg_r.shrink(2.0);
+                let raw_ws: Vec<f32> = names.iter().map(|n| ui.painter().layout_no_wrap((*n).to_string(), semi(10.5), fg()).size().x + 8.0).collect();
+                let sum_w: f32 = raw_ws.iter().sum();
+                let mut sx = inner_seg.left();
+                for (i, name) in names.into_iter().enumerate() {
+                    let sw = raw_ws[i] / sum_w * inner_seg.width();
+                    let br = Rect::from_min_size(pos2(sx, inner_seg.top()), vec2(sw, inner_seg.height()));
+                    sx += sw;
                     let on = self.cfg.character == i as u8;
-                    let width = ui.painter().layout_no_wrap(name.to_string(), semi(11.0), fg()).size().x + 12.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
-                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
-                    glass_chip(ui.painter(), r, R_CTRL, if on { 1.1 } else { 0.4 + 0.4 * hov });
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, name, semi(11.0), if on { accent() } else { fg() });
+                    let resp = ui.interact(br, ui.id().with(("char", i)), Sense::click());
+                    let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), on, 0.14);
+                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+                    let p = ui.painter();
+                    if sel > 0.01 {
+                        p.rect_filled(br, Rounding::same(6.0), rgba(255, 255, 255, (28.0 * sel) as u8));
+                        p.rect_stroke(br, Rounding::same(6.0), Stroke::new(1.0_f32, rgba(255, 255, 255, (30.0 * sel) as u8)));
+                    } else if hov > 0.01 {
+                        p.rect_filled(br, Rounding::same(6.0), rgba(255, 255, 255, (10.0 * hov) as u8));
+                    }
+                    p.text(br.center(), Align2::CENTER_CENTER, name, semi(10.5), mix(dim(), fg(), sel.max(hov * 0.65)));
                     if resp.clicked() {
                         self.cfg.character = i as u8;
                         self.cfg.save();
                     }
                 }
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                head(ui, "ПРОЗРАЧНОСТЬ");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{}%", self.clearness())).size(11.5).color(dim()));
-                });
-            });
-            {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+
+                div(ui);
+
+                // Плотность стекла: компактная строка со значением и тонким ползунком
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Прозрачность стекла", semi(12.5), fg());
+                ui.painter().text(pos2(r.right(), r.top() + 14.0), Align2::RIGHT_CENTER, format!("{}%", self.clearness()), semi(11.5), dim());
+                let sr = Rect::from_min_max(pos2(r.left() + 2.0, r.bottom() - 16.0), pos2(r.right() - 2.0, r.bottom() - 4.0));
                 let mut v = self.clearness() as f32 / 100.0;
-                if slim_slider(ui, ui.id().with("clear"), r.shrink2(vec2(4.0, 2.0)), &mut v, accent(), false) {
+                if slim_slider(ui, ui.id().with("clear"), sr, &mut v, accent(), false) {
                     self.cfg.clear = ((v * 100.0).round() as u8).clamp(1, 100);
                 }
-                // сохраняем, когда ползунок отпустили
                 if ui.input(|i| i.pointer.any_released()) && self.cfg.clear != self.clear_saved {
                     self.clear_saved = self.cfg.clear;
                     self.cfg.save();
                 }
-            }
-            ui.add_space(4.0);
-            head(ui, "ГОРОД ДЛЯ ПОГОДЫ");
-            ui.horizontal(|ui| {
-                let r = ui.add(
+
+                div(ui);
+
+                // Город для погоды
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.top() + 13.0), Align2::LEFT_CENTER, "Город для погоды", semi(12.5), fg());
+                let field_r = Rect::from_min_max(pos2(r.left(), r.bottom() - 31.0), pos2(r.right() - 86.0, r.bottom() - 5.0));
+                let btn_r = Rect::from_min_max(pos2(r.right() - 80.0, r.bottom() - 31.0), pos2(r.right(), r.bottom() - 5.0));
+                let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_r));
+                let ed = edit_ui.add_sized(
+                    field_r.size(),
                     egui::TextEdit::singleline(&mut self.city_edit)
-                        .margin(egui::Margin::symmetric(9.0, 7.0))
-                        .hint_text(RichText::new("Например, Казань").color(dim()))
-                        .desired_width(ui.available_width() - 134.0),
+                        .font(FontId::proportional(12.0))
+                        .margin(egui::Margin::symmetric(9.0, 5.0))
+                        .hint_text(RichText::new("Например, Казань").color(dim())),
                 );
-                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if jelly(ui, "Сохранить").on_hover_text("Название города отправляется на open-meteo.com. Пустое поле отключает погоду.").clicked() || enter {
+                let enter = ed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let mut btn_ui = ui.new_child(egui::UiBuilder::new().max_rect(btn_r));
+                if action_btn(&mut btn_ui, ui.id().with("city-save"), "Сохранить", btn_r.width(), btn_r.height(), true, false)
+                    .on_hover_text("Название города отправляется на open-meteo.com. Пустое поле отключает погоду.")
+                    .clicked()
+                    || enter
+                {
                     self.save_city(ctx);
                 }
             });
-            ui.add_space(2.0);
-            ui.add_space(8.0);
-            // ── установка: карточка, пока остров запущен не из своей папки
-            if !self.is_installed {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
-                let p = ui.painter();
-                glass_chip(p, r, R_CARD, 0.7);
-                p.circle_filled(pos2(r.left() + 30.0, r.center().y), 17.0, rgba(255, 255, 255, 22));
-                p.circle_stroke(pos2(r.left() + 30.0, r.center().y), 17.0, Stroke::new(1.0_f32, rgba(255, 255, 255, 34)));
-                p.text(pos2(r.left() + 30.0, r.center().y), Align2::CENTER_CENTER, "\u{E896}", FontId::proportional(15.0), fg());
-                p.text(pos2(r.left() + 58.0, r.top() + 14.0), Align2::LEFT_TOP, "Установить Островок", semi(13.5), fg());
-                p.text(pos2(r.left() + 58.0, r.top() + 34.0), Align2::LEFT_TOP, "ярлык в меню «Пуск»", FontId::proportional(11.5), dim());
-                let b = Rect::from_min_max(pos2(r.right() - 104.0, r.top() + 15.0), pos2(r.right() - 12.0, r.bottom() - 15.0));
-                let resp = ui
-                    .interact(b, ui.id().with("install"), Sense::click())
-                    .on_hover_text("Остров переедет в %LOCALAPPDATA%\\Programs\\Ostrovok, появится в меню «Пуск», автозапуск переедет вместе с ним");
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let p = ui.painter();
-                p.rect_filled(b, Rounding::same(11.0), mix(accent(), Color32::WHITE, 0.12 * hov));
-                p.text(b.center(), Align2::CENTER_CENTER, "Установить", semi(12.5), Color32::from_rgb(20, 18, 32));
-                if resp.clicked() {
-                    match if test_mode() { Err("В проверочном запуске установка отключена".to_string()) } else { install::install() } {
-                        Ok(new) => {
-                            match std::process::Command::new(&new).arg("--updated").spawn() {
-                                Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                                Err(e) => self.notify(&format!("Скопировал, но не запустил: {e}")),
+
+            if in_season {
+                ui.add_space(10.0);
+                head(ui, "Зима");
+                group(ui, &mut |ui| {
+                    let mut ny = !self.cfg.ny_off;
+                    if switch_row(ui, &mut ny, "Новогоднее настроение", "снег, сугробы на окнах и гирлянда") {
+                        self.cfg.ny_off = !ny;
+                        self.cfg.save();
+                    }
+                    if ny {
+                        div(ui);
+                        let mut snow = !self.cfg.ny_no_snow;
+                        if switch_row(ui, &mut snow, "Снег на экране", "в играх выключается сам") {
+                            self.cfg.ny_no_snow = !snow;
+                            self.cfg.save();
+                        }
+                        if snow {
+                            div(ui);
+                            if switch_row(ui, &mut self.cfg.ny_desk, "Только на рабочем столе", "") {
+                                self.cfg.save();
                             }
                         }
+                        div(ui);
+                        let mut win_snow = !self.cfg.ny_no_win_snow;
+                        if switch_row(ui, &mut win_snow, "Снег на окнах", "сугробы по верхнему краю окон") {
+                            self.cfg.ny_no_win_snow = !win_snow;
+                            self.cfg.save();
+                        }
+                        div(ui);
+                        let mut garland = !self.cfg.ny_no_garland;
+                        if switch_row(ui, &mut garland, "Гирлянда внизу", "тонкая нить над панелью задач") {
+                            self.cfg.ny_no_garland = !garland;
+                            self.cfg.save();
+                        }
+                    }
+                });
+            }
+
+            if !self.is_installed {
+                ui.add_space(10.0);
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(r, Rounding::same(13.0), rgba(255, 255, 255, 8));
+                p.rect_stroke(r, Rounding::same(13.0), Stroke::new(1.0_f32, rgba(255, 255, 255, 18)));
+                p.circle_filled(pos2(r.left() + 24.0, r.center().y), 14.0, rgba(255, 255, 255, 18));
+                p.text(pos2(r.left() + 24.0, r.center().y), Align2::CENTER_CENTER, "\u{E896}", FontId::proportional(13.0), fg());
+                p.text(pos2(r.left() + 46.0, r.top() + 17.0), Align2::LEFT_CENTER, "Установить Островок", semi(12.0), fg());
+                p.text(pos2(r.left() + 46.0, r.top() + 33.0), Align2::LEFT_CENTER, "ярлык в меню «Пуск»", FontId::proportional(10.5), dim());
+                let b = Rect::from_min_max(pos2(r.right() - 92.0, r.center().y - 13.0), pos2(r.right() - 12.0, r.center().y + 13.0));
+                let resp = ui
+                    .interact(b, ui.id().with("install"), Sense::click())
+                    .on_hover_text("Перенесёт в %LOCALAPPDATA%\\Programs\\Ostrovok и добавит в меню «Пуск»");
+                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+                let a = accent();
+                let ink = if lum(a) > 0.62 { Color32::from_rgb(18, 19, 24) } else { Color32::WHITE };
+                ui.painter().rect_filled(b, Rounding::same(8.0), mix(a, Color32::WHITE, 0.10 * hov));
+                ui.painter().text(b.center(), Align2::CENTER_CENTER, "Установить", semi(11.5), ink);
+                if resp.clicked() {
+                    match if test_mode() { Err("В проверочном запуске установка отключена".to_string()) } else { install::install() } {
+                        Ok(new) => match std::process::Command::new(&new).arg("--updated").spawn() {
+                            Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                            Err(e) => self.notify(&format!("Скопировал, но не запустил: {e}")),
+                        },
                         Err(e) => self.notify(&e),
                     }
                 }
             }
+            left_y = ui.min_rect().bottom();
+        }
 
-            // «Закрыть» и версия — внизу левой колонки: отдельной строкой под обеими колонками они
-            // добавляли высоту, а слева под карточкой оставалась пустота
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if jelly(ui, "Закрыть Островок").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                ui.label(RichText::new(format!("v{} · поиск: {}", env!("CARGO_PKG_VERSION"), self.hotkey_name)).color(dim()).size(11.5));
-            });
-
-            // ── справа: поведение
-            let ui = &mut c[1];
-            // новогоднее — только в сезон (20 ноября — 14 января)
-            let in_season = {
-                use chrono::Datelike;
-                let d = chrono::Local::now();
-                winter::season(d.month(), d.day()) || (test_mode() && std::env::var_os("OSTROVOK_WINTER").is_some())
-            };
-            if in_season {
-                head(ui, "НОВЫЙ ГОД");
-                let mut ny = !self.cfg.ny_off;
-                if switch_row(ui, &mut ny, "Новогоднее настроение", "снег и гирлянда на всём экране") {
-                    self.cfg.ny_off = !ny;
+        // ── ПРАВАЯ КОЛОНКА: Поведение и Система
+        let right_y;
+        {
+            let rect = Rect::from_min_size(pos2(col_top.x + col_w + gap, col_top.y), vec2(col_w, 800.0));
+            let mut rcol = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let ui = &mut rcol;
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            head(ui, "Поведение");
+            group(ui, &mut |ui| {
+                let mut slim = !self.cfg.no_slim;
+                if switch_row(ui, &mut slim, "Полоска в покое", "сворачивается вверху через 15 с") {
+                    self.cfg.no_slim = !slim;
                     self.cfg.save();
                 }
-                if ny {
-                    let mut snow = !self.cfg.ny_no_snow;
-                    if switch_row(ui, &mut snow, "Снег на экране", "мышь проходит сквозь; в играх не идёт") {
-                        self.cfg.ny_no_snow = !snow;
-                        self.cfg.save();
+                div(ui);
+                let mut wx = !self.cfg.no_wx;
+                if switch_row(ui, &mut wx, "Живая погода в пилюле", "") {
+                    self.cfg.no_wx = !wx;
+                    self.cfg.save();
+                }
+                div(ui);
+                let mut hud = !self.cfg.no_hud;
+                if switch_row(ui, &mut hud, "Громкость и раскладка", "короткие подсказки в пилюле") {
+                    self.cfg.no_hud = !hud;
+                    self.cfg.save();
+                }
+                div(ui);
+                if switch_row(ui, &mut self.cfg.lyrics, "Текст песен", "название трека уходит на lrclib.net") {
+                    self.cfg.save();
+                    self.lyrics_key.clear();
+                    self.lyrics.clear();
+                }
+                div(ui);
+                let mirror_hint = if !self.cfg.mirror {
+                    "Windows спросит разрешение"
+                } else {
+                    match self.live.access.load(Ordering::Relaxed) {
+                        1 => "доступ к уведомлениям есть",
+                        2 => "Windows не дала доступ",
+                        3 => "на этой системе недоступно",
+                        _ => "жду ответа Windows…",
                     }
-                    if snow && switch_row(ui, &mut self.cfg.ny_desk, "Снег только на рабочем столе", "не поверх программ") {
-                        self.cfg.save();
-                    }
-                    let mut garland = !self.cfg.ny_no_garland;
-                    if switch_row(ui, &mut garland, "Гирлянда над панелью задач", "") {
-                        self.cfg.ny_no_garland = !garland;
-                        self.cfg.save();
-                    }
+                };
+                if switch_row(ui, &mut self.cfg.mirror, "Уведомления мессенджеров", mirror_hint) {
+                    self.cfg.save();
+                    self.live.mirror.store(self.cfg.mirror, Ordering::Relaxed);
                 }
-                ui.add_space(8.0);
-            }
-            head(ui, "ПОВЕДЕНИЕ");
-            if switch_row(ui, &mut self.cfg.lyrics, "Текст песен", "название трека уходит на lrclib.net") {
-                self.cfg.save();
-                self.lyrics_key.clear();
-                self.lyrics.clear();
-            }
-            let mirror_hint = if !self.cfg.mirror {
-                "Windows спросит разрешение"
-            } else {
-                match self.live.access.load(Ordering::Relaxed) {
-                    1 => "доступ к уведомлениям есть",
-                    2 => "Windows не дала доступ к уведомлениям",
-                    3 => "на этой системе недоступно",
-                    _ => "жду ответа Windows…",
+                div(ui);
+                if switch_row(ui, &mut self.cfg.over_games, "Поверх полноэкранных игр", "работает в окне без рамки") {
+                    self.cfg.save();
                 }
-            };
-            if switch_row(ui, &mut self.cfg.mirror, "Уведомления мессенджеров", mirror_hint) {
-                self.cfg.save();
-                self.live.mirror.store(self.cfg.mirror, Ordering::Relaxed);
-            }
-            if switch_row(ui, &mut self.cfg.capture_visible, "Виден на записи экрана", "стекло перестанет размывать фон; в звонке Discord виден и так") {
-                self.cfg.save();
-            }
-            // чёрный фон вокруг острова (AMD/Intel): окно обрезается по форме острова
-            let mut compat = self.compat_win;
-            let hint = if self.cfg.compat_win.is_none() { "включается сам на видеокартах AMD и Intel" } else { "выбрано вручную" };
-            if switch_row(ui, &mut compat, "Совместимость: чёрный фон вокруг", hint) {
-                self.cfg.compat_win = Some(compat);
-                self.cfg.save();
-            }
-            {
-                // «Вернуть остров в центр»: строка-кнопка, видна, когда остров сдвинут
-                let moved = self.spot.is_some();
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), if moved { Sense::click() } else { Sense::hover() });
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered() && moved, 0.10);
-                let p = ui.painter();
-                if hov > 0.0 {
-                    p.rect_filled(r.expand2(vec2(6.0, 0.0)), Rounding::same(9.0), rgba(255, 255, 255, (12.0 * hov) as u8));
+                div(ui);
+                if switch_row(ui, &mut self.cfg.capture_visible, "Виден на записи экрана", "без размытия; в Discord виден и так") {
+                    self.cfg.save();
                 }
-                p.text(pos2(r.left(), r.top() + 12.0), Align2::LEFT_CENTER, "Вернуть остров в центр", FontId::proportional(13.0), if moved { fg() } else { dim() });
-                let hint = if moved { "или двойной щелчок по ручке острова" } else { "остров на месте; его можно перетащить мышью" };
-                let hint = elide(p, hint, FontId::proportional(11.0), r.width());
-                p.text(pos2(r.left(), r.top() + 29.0), Align2::LEFT_CENTER, hint, FontId::proportional(11.0), dim());
-                if resp.clicked() {
-                    self.spot_reset();
-                }
-            }
-            if switch_row(ui, &mut self.cfg.over_games, "Поверх полноэкранных игр", "работает, если игра в режиме окна без рамки") {
-                self.cfg.save();
-            }
-            let mut wx = !self.cfg.no_wx;
-            if switch_row(ui, &mut wx, "Живая погода в пилюле", "") {
-                self.cfg.no_wx = !wx;
-                self.cfg.save();
-            }
-            let mut hud = !self.cfg.no_hud;
-            if switch_row(ui, &mut hud, "Громкость и раскладка в пилюле", "") {
-                self.cfg.no_hud = !hud;
-                self.cfg.save();
-            }
-            if switch_row(ui, &mut self.autostart, "Запуск вместе с Windows", "") {
-                store::set_autostart(self.autostart);
-                // желание запоминаем в настройках: по нему остров восстановит запись, если её сотрут
-                self.cfg.no_autostart = !self.autostart;
-                self.cfg.save();
-                self.autostart = store::autostart_enabled();
-            }
-            let state = self.upd.lock().unwrap().clone();
-            let note = match &state {
-                update::State::Checking => "проверяю…".to_string(),
-                update::State::Fresh => "установлена последняя версия".to_string(),
-                update::State::Ready(v, _) => format!("версия {v} скачана, поставится сама"),
-                update::State::Failed(e) => e.clone(),
-                update::State::Idle => "с GitHub, раз в минуту".to_string(),
-            };
-            let mut auto = !self.cfg.no_update;
-            if switch_row(ui, &mut auto, "Обновляться автоматически", &note) {
-                self.cfg.no_update = !auto;
-                self.cfg.save();
-            }
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                if jelly(ui, "Проверить обновления").clicked() && !matches!(state, update::State::Checking) {
-                    check_update = true;
-                }
-                if jelly(ui, "Подсказки").on_hover_text("Ещё раз показать, что умеет остров").clicked() {
-                    self.intro = Some((0, Instant::now() + Duration::from_millis(600)));
-                    self.mode = Mode::Pill;
+                div(ui);
+                let mut compat = self.compat_win;
+                let hint = if self.cfg.compat_win.is_none() { "авто на видеокартах AMD и Intel" } else { "выбрано вручную" };
+                if switch_row(ui, &mut compat, "Совместимость графики", hint) {
+                    self.cfg.compat_win = Some(compat);
+                    self.cfg.save();
                 }
             });
-        });
+
+            ui.add_space(10.0);
+            head(ui, "Система");
+            group(ui, &mut |ui| {
+                if switch_row(ui, &mut self.autostart, "Запуск вместе с Windows", "") {
+                    store::set_autostart(self.autostart);
+                    self.cfg.no_autostart = !self.autostart;
+                    self.cfg.save();
+                    self.autostart = store::autostart_enabled();
+                }
+                div(ui);
+                let note = match &state {
+                    update::State::Checking => "проверяю…".to_string(),
+                    update::State::Fresh => "установлена последняя версия".to_string(),
+                    update::State::Ready(v, _) => format!("версия {v} готова к установке"),
+                    update::State::Failed(e) => e.clone(),
+                    update::State::Idle => "с GitHub, раз в минуту".to_string(),
+                };
+                let mut auto = !self.cfg.no_update;
+                if switch_row(ui, &mut auto, "Обновляться автоматически", &note) {
+                    self.cfg.no_update = !auto;
+                    self.cfg.save();
+                }
+                div(ui);
+                // Позиция острова: нормальная строка с настоящей кнопкой «В центр»
+                let moved = self.spot.is_some();
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+                let p = ui.painter();
+                p.text(pos2(r.left(), r.top() + 12.0), Align2::LEFT_CENTER, "Позиция острова", semi(12.5), fg());
+                let hint = if moved { "сдвинут · или двойной клик по ручке" } else { "по центру · можно перетащить мышью" };
+                p.text(pos2(r.left(), r.top() + 27.0), Align2::LEFT_CENTER, fit_text(p, hint, FontId::proportional(10.5), (r.width() - 82.0).max(60.0)), FontId::proportional(10.5), dim());
+                let br = Rect::from_min_max(pos2(r.right() - 70.0, r.center().y - 11.5), pos2(r.right(), r.center().y + 11.5));
+                let mut b_ui = ui.new_child(egui::UiBuilder::new().max_rect(br));
+                if action_btn(&mut b_ui, ui.id().with("reset-spot"), "В центр", br.width(), br.height(), moved, false).clicked() {
+                    self.spot_reset();
+                }
+            });
+            right_y = ui.min_rect().bottom();
+        }
+
+        // ── ЕДИНЫЙ ПОДВАЛ НА ВСЮ ШИРИНУ
+        let body_bottom = left_y.max(right_y);
+        ui.allocate_space(vec2(total_w, (body_bottom - col_top.y).max(0.0) + 12.0));
+        let (sep, _) = ui.allocate_exact_size(vec2(total_w, 1.0), Sense::hover());
+        ui.painter().line_segment([pos2(sep.left(), sep.center().y), pos2(sep.right(), sep.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
+        ui.add_space(10.0);
+        let (foot, _) = ui.allocate_exact_size(vec2(total_w, 28.0), Sense::hover());
+        ui.painter().text(
+            pos2(foot.left() + 2.0, foot.center().y),
+            Align2::LEFT_CENTER,
+            format!("v{}  ·  поиск: {}", env!("CARGO_PKG_VERSION"), self.hotkey_name),
+            FontId::proportional(11.0),
+            rgba(244, 246, 250, 110),
+        );
+        let mut bx = foot.right();
+        let quit_w = 78.0;
+        let qr = Rect::from_min_max(pos2(bx - quit_w, foot.top()), pos2(bx, foot.bottom()));
+        let mut qui = ui.new_child(egui::UiBuilder::new().max_rect(qr));
+        if action_btn(&mut qui, ui.id().with("set-quit"), "Закрыть", quit_w, 28.0, true, true).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        bx -= quit_w + 6.0;
+        let tip_w = 88.0;
+        let tr = Rect::from_min_max(pos2(bx - tip_w, foot.top()), pos2(bx, foot.bottom()));
+        let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(tr));
+        if action_btn(&mut tui, ui.id().with("set-tips"), "Подсказки", tip_w, 28.0, true, false).on_hover_text("Ещё раз показать, что умеет остров").clicked() {
+            self.intro = Some((0, Instant::now() + Duration::from_millis(600)));
+            self.mode = Mode::Pill;
+        }
+        bx -= tip_w + 6.0;
+        let upd_w = 152.0;
+        let ur = Rect::from_min_max(pos2(bx - upd_w, foot.top()), pos2(bx, foot.bottom()));
+        let mut uui = ui.new_child(egui::UiBuilder::new().max_rect(ur));
+        let upd_label = if matches!(state, update::State::Checking) { "Проверяю…" } else { "Проверить обновления" };
+        if action_btn(&mut uui, ui.id().with("set-upd"), upd_label, upd_w, 28.0, !matches!(state, update::State::Checking), false).clicked() {
+            check_update = true;
+        }
         if check_update {
             *self.upd.lock().unwrap() = update::State::Idle;
             let c = ui.ctx().clone();
@@ -5568,11 +5711,17 @@ impl App {
             let c = pos2(r.center().x, r.top() + 46.0);
             let hot = alarm && shown > 0.9;
             ring(ui.painter(), c, 30.0, 6.0, shown, if hot { Color32::from_rgb(0xFF, 0x6B, 0x6B) } else { color });
-            ui.painter().text(c, Align2::CENTER_CENTER, value, light(20.0), fg());
-            ui.painter().text(pos2(c.x, r.top() + 96.0), Align2::CENTER_CENTER, name, semi(13.5), fg());
-            // диск почти полон — вместо «свободно …» подсказываем, что делать
-            let (detail, dc) = if hot && name == "Диск C:" { (format!("{detail} · освободить"), Color32::from_rgb(0xFF, 0x9A, 0x8A)) } else { (detail, dim()) };
-            ui.painter().text(pos2(c.x, r.top() + 114.0), Align2::CENTER_CENTER, detail, FontId::proportional(12.0), dc);
+            let clip = ui.painter().with_clip_rect(r.shrink2(vec2(6.0, 0.0)));
+            let max_tw = (w - 14.0).max(40.0);
+            clip.text(c, Align2::CENTER_CENTER, value, light(20.0), fg());
+            clip.text(pos2(c.x, r.top() + 96.0), Align2::CENTER_CENTER, fit_text(&clip, name, semi(13.0), max_tw), semi(13.0), fg());
+            // диск почти полон — короткая подсказка, которая не вылезает за карточку
+            let (detail, dc) = if hot && name == "Диск C:" {
+                (format!("{:.0} ГБ · очистить", s.disk_free), Color32::from_rgb(0xFF, 0x9A, 0x8A))
+            } else {
+                (detail, dim())
+            };
+            clip.text(pos2(c.x, r.top() + 114.0), Align2::CENTER_CENTER, fit_text(&clip, &detail, FontId::proportional(11.5), max_tw), FontId::proportional(11.5), dc);
             if let Some((cmd, tip)) = target {
                 if resp.on_hover_text(tip).clicked() {
                     // диспетчер задач — полным путём из системной папки, а не по имени (по имени ищется сначала в текущей папке)
@@ -6121,6 +6270,33 @@ impl eframe::App for App {
             self.sheen_at = now;
         }
         let mode_t = ease(now.duration_since(self.mode_at).as_secs_f32() / 0.20);
+        // в покое островок плавно сворачивается в тонкую полоску вверху (как на Apple)
+        let wake_rect = Rect::from_center_size(pos2(WIN_W / 2.0, TOP + 16.0), vec2(260.0, 56.0));
+        let cursor_wake = cursor.is_some_and(|c| wake_rect.contains(c));
+        let busy_event = self.match_found.is_some()
+            || self.net_down.is_some()
+            || self.upd_anim.is_some()
+            || self.arrive_at.is_some()
+            || self.call_since.is_some()
+            || self.drag.is_some()
+            || self.intro.is_some();
+        if self.mode != Mode::Pill || cursor_wake || self.toast.is_some() || busy_event {
+            self.last_active = now;
+        }
+        let slim = self.slim_demo
+            || idle_slim_eligible(
+                self.cfg.no_slim,
+                self.mode == Mode::Pill,
+                self.toast.is_some(),
+                self.hidden,
+                busy_event,
+                now.duration_since(self.last_active).as_secs_f32(),
+            );
+        let slim_t = if slim { 1.0 } else { 0.0 };
+        self.slim_k += (slim_t - self.slim_k) * (1.0 - (-dt * 12.0).exp());
+        if (self.slim_k - slim_t).abs() < 0.01 {
+            self.slim_k = slim_t;
+        }
         let segs = self.segments();
         let target = match self.mode {
             Mode::Pill => match &self.toast {
@@ -6132,6 +6308,7 @@ impl eframe::App for App {
                         vec2((66.0 + w(&t.title, semi(13.5)).max(w(&t.text, FontId::proportional(12.0))) + 24.0).clamp(220.0, 470.0), 54.0)
                     }
                 }
+                None if slim => vec2(96.0, 5.0),
                 None => vec2(self.pill_width(ctx, &segs), PILL_H),
             },
             Mode::Panel => vec2(PANEL_W, self.panel_height()),
@@ -6148,17 +6325,18 @@ impl eframe::App for App {
         let target = self.upd_shape.unwrap_or(target).round();
         // пружина: остров слегка «переливается» за цель и возвращается, как капля, а у цели замирает
         let (size, vel, settled) = place::spring(self.size, self.vel, target, dt);
-        self.size = size.max(vec2(40.0, 20.0));
+        self.size = size.max(vec2(40.0, 4.0));
         self.vel = vel;
-        let animating = !settled;
+        let animating = !settled || (self.slim_k - slim_t).abs() > 0.01;
         self.size_settled = settled;
 
-        let rect_v = Rect::from_min_size(pos2(WIN_W / 2.0 - self.size.x / 2.0, TOP + self.drop_y), self.size);
-        let layout_v = Rect::from_min_size(pos2(WIN_W / 2.0 - target.x / 2.0, TOP + self.drop_y), target);
+        let top_y = TOP + self.drop_y - 2.0 * self.slim_k;
+        let rect_v = Rect::from_min_size(pos2(WIN_W / 2.0 - self.size.x / 2.0, top_y), self.size);
+        let layout_v = Rect::from_min_size(pos2(WIN_W / 2.0 - target.x / 2.0, top_y), target);
 
         // «жидкая» физика (по образцу Atoll): пилюля тянется к курсору, пружинит и идёт рябью
         let (mut bump, mut lean_t) = (0.0f32, 0.0f32);
-        if self.mode == Mode::Pill && !self.hidden && self.fx.is_none() {
+        if self.mode == Mode::Pill && !slim && !self.hidden && self.fx.is_none() {
             if let Some(c) = cursor {
                 let dx = if c.x < rect_v.left() { c.x - rect_v.left() } else if c.x > rect_v.right() { c.x - rect_v.right() } else { 0.0 };
                 let dy = if c.y > rect_v.bottom() { c.y - rect_v.bottom() } else if c.y < rect_v.top() { c.y - rect_v.top() } else { 0.0 };
@@ -6179,7 +6357,7 @@ impl eframe::App for App {
         self.reach.step(dt);
         self.lean_s.step(dt);
         self.jelly.step(dt);
-        let side = self.fx.is_some() && self.mode == Mode::Pill && self.toast.is_none() && !self.hidden && self.upd_anim.is_none() && self.arrive_at.is_none() && !self.game_quiet;
+        let side = self.fx.is_some() && self.mode == Mode::Pill && !slim && self.toast.is_none() && !self.hidden && self.upd_anim.is_none() && self.arrive_at.is_none() && !self.game_quiet;
         self.bub_timer.target = 0.0;
         self.bub_call.target = if side && self.call_since.is_some() { 1.0 } else { 0.0 };
         self.bub_timer.step(dt);
@@ -6253,7 +6431,7 @@ impl eframe::App for App {
         let shape_anim = animating;
         let animating = animating || moving || self.drag.is_some();
         let scaled = rect_v.size() * self.jelly.v;
-        let rect_v = Rect::from_min_size(pos2(WIN_W / 2.0 - scaled.x / 2.0 + self.lean_s.v, TOP + self.drop_y), scaled);
+        let rect_v = Rect::from_min_size(pos2(WIN_W / 2.0 - scaled.x / 2.0 + self.lean_s.v, top_y), scaled);
         // для снимков страницы проекта: тестовая копия пишет, где сейчас корпус острова (в пикселях экрана)
         if test_mode() {
             if let Some(path) = std::env::var_os("OSTROVOK_RECT_LOG") {
@@ -6297,7 +6475,8 @@ impl eframe::App for App {
         // с запасом: вошли в 8 точках от края, выходим только дальше 16 — иначе у края (где пилюля ещё и
         // тянется к курсору) «над островом» переключалось почти каждый кадр
         let reach_out = if self.passthrough == Some(false) { 16.0 } else { 8.0 };
-        let over = cursor.is_some_and(|c| rect_v.expand(reach_out).contains(c) || bubbles_v.iter().any(|b| b.0.expand(reach_out - 8.0).contains(c)));
+        let hit_rect = if slim { rect_v.expand2(vec2(32.0, 22.0)) } else { rect_v.expand(reach_out) };
+        let over = cursor.is_some_and(|c| hit_rect.contains(c) || bubbles_v.iter().any(|b| b.0.expand(reach_out - 8.0).contains(c)));
         let invisible = self.hidden || self.shot.is_some();
 
         // стекло: фон под окном размывает сама Windows (экран программа не снимает)
@@ -6630,14 +6809,14 @@ impl eframe::App for App {
                                 // открытая панель плотнее пилюли: на ней текст, он не должен теряться на фоне
                                 (true, false) => 0.95 - 0.15 * t,
                                 (false, true) => 1.0 - 0.45 * t,
-                                // без снимка фона размытия нет вовсе, поэтому панель почти непрозрачная
-                                (false, false) => 1.0 - 0.04 * t,
+                                // без снимка фона размытия нет вовсе, поэтому панель плотная — чужой текст не просвечивает
+                                (false, false) => 0.985,
                             }
                         },
                         glow,
-                        thick: (rect.width().min(rect.height()) / 2.0 * 0.92).clamp(4.0, 17.0),
+                        thick: (rect.width().min(rect.height()) / 2.0 * 0.92).clamp(1.5, 17.0),
                         sheen: self.sheen_at.elapsed().as_secs_f32() / 0.7,
-                        rim: if self.mode == Mode::Pill { 0.07 } else { 0.20 },
+                        rim: if slim { 0.22 } else if self.mode == Mode::Pill { 0.07 } else { 0.20 },
                     };
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
@@ -6731,6 +6910,27 @@ impl eframe::App for App {
                             p.text(pos2(rect.left() + 58.0, rect.center().y - if lone { 0.0 } else { 9.0 }), Align2::LEFT_CENTER, &t.title, semi(13.5), fg());
                             if !lone {
                                 p.text(pos2(rect.left() + 58.0, rect.center().y + 10.0), Align2::LEFT_CENTER, &t.text, FontId::proportional(12.0), dim());
+                            }
+                        }
+                        None if rect.height() < 22.0 => {
+                            // свёрнутая тонкая полоска: тонкая стеклянная капсула + мини-точка статуса при событии
+                            let p = ui.painter();
+                            let hr = rect.height() * 0.5;
+                            p.rect_filled(rect, Rounding::same(hr), rgba(20, 21, 26, 175));
+                            p.rect_stroke(rect, Rounding::same(hr), Stroke::new(1.0_f32, rgba(255, 255, 255, 42)));
+                            let dot = if !self.in_use.1.is_empty() {
+                                Some(Color32::from_rgb(0xFF, 0x8A, 0x65))
+                            } else if !self.in_use.0.is_empty() {
+                                Some(Color32::from_rgb(0x6E, 0xD8, 0x8E))
+                            } else if self.inbox_unread > 0 {
+                                Some(accent())
+                            } else if playing_now {
+                                Some(rgba(255, 255, 255, 165))
+                            } else {
+                                None
+                            };
+                            if let Some(c) = dot {
+                                p.circle_filled(rect.center(), (hr - 0.6).clamp(1.2, 2.2), c);
                             }
                         }
                         None => {
@@ -7134,7 +7334,7 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => 736.0,
+            Tab::Settings => 642.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 },
         }
     }
 
@@ -9110,24 +9310,81 @@ mod hint_tests {
     }
 }
 
-/// Кольцо-шкала: тусклая дорожка и цветная дуга от верхней точки по часовой стрелке.
+/// Кольцо-шкала: тусклая дорожка и сплошная цветная дуга со скруглёнными концами без наложений.
 fn ring(p: &egui::Painter, c: Pos2, r: f32, w: f32, frac: f32, color: Color32) {
+    use egui::epaint::{Vertex, WHITE_UV};
     p.circle_stroke(c, r, Stroke::new(w, rgba(255, 255, 255, 26)));
     let frac = frac.clamp(0.0, 1.0);
     if frac <= 0.002 {
         return;
     }
-    let steps = (frac * 72.0).ceil().max(2.0) as usize;
-    let pts: Vec<Pos2> = (0..=steps)
-        .map(|s| {
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac * s as f32 / steps as f32;
-            c + vec2(a.cos(), a.sin()) * r
-        })
-        .collect();
-    let (first, last) = (pts[0], pts[steps]);
-    p.add(egui::Shape::line(pts, Stroke::new(w, color)));
-    p.circle_filled(first, w / 2.0, color);
-    p.circle_filled(last, w / 2.0, color);
+    if frac >= 0.999 {
+        p.circle_stroke(c, r, Stroke::new(w, color));
+        return;
+    }
+    let hw = w * 0.5;
+    let (ri, ro) = ((r - hw).max(0.0), r + hw);
+    let a0 = -std::f32::consts::FRAC_PI_2;
+    let a1 = a0 + std::f32::consts::TAU * frac;
+    let steps = (frac * 72.0).ceil().max(4.0) as usize;
+    let mut mesh = egui::Mesh::default();
+    let v = |pos: Pos2| Vertex { pos, uv: WHITE_UV, color };
+    // тело дуги — чистая треугольная лента без пересечений и двойного сглаживания
+    for s in 0..=steps {
+        let a = a0 + (a1 - a0) * s as f32 / steps as f32;
+        let dir = vec2(a.cos(), a.sin());
+        mesh.vertices.push(v(c + dir * ri));
+        mesh.vertices.push(v(c + dir * ro));
+        if s > 0 {
+            let i = (s * 2) as u32;
+            mesh.indices.extend_from_slice(&[i - 2, i - 1, i, i - 1, i + 1, i]);
+        }
+    }
+    // скруглённые заглушки — строго внешние полукруги, не перекрывающие дугу
+    let push_half_cap = |mesh: &mut egui::Mesh, angle: f32, sign: f32| {
+        let rad = vec2(angle.cos(), angle.sin());
+        let tan = vec2(-angle.sin(), angle.cos()) * sign;
+        let cap_c = c + rad * r;
+        let center_i = mesh.vertices.len() as u32;
+        mesh.vertices.push(v(cap_c));
+        const CAP_N: usize = 12;
+        for i in 0..=CAP_N {
+            let t = std::f32::consts::PI * (i as f32 / CAP_N as f32);
+            let pt = cap_c + (rad * t.cos() + tan * t.sin()) * hw;
+            mesh.vertices.push(v(pt));
+            if i > 0 {
+                mesh.indices.extend_from_slice(&[center_i, center_i + i as u32, center_i + i as u32 + 1]);
+            }
+        }
+    };
+    push_half_cap(&mut mesh, a0, -1.0);
+    push_half_cap(&mut mesh, a1, 1.0);
+    // тонкая прозрачная кайма (AA) по внешнему и внутреннему краям дуги и заглушек
+    let clear = Color32::TRANSPARENT;
+    let feather = 0.85;
+    let f_start = mesh.vertices.len() as u32;
+    for s in 0..=steps {
+        let a = a0 + (a1 - a0) * s as f32 / steps as f32;
+        let dir = vec2(a.cos(), a.sin());
+        mesh.vertices.push(v(c + dir * ro));
+        mesh.vertices.push(Vertex { pos: c + dir * (ro + feather), uv: WHITE_UV, color: clear });
+        if s > 0 {
+            let i = f_start + (s * 2) as u32;
+            mesh.indices.extend_from_slice(&[i - 2, i - 1, i, i - 1, i + 1, i]);
+        }
+    }
+    let f_in = mesh.vertices.len() as u32;
+    for s in 0..=steps {
+        let a = a0 + (a1 - a0) * s as f32 / steps as f32;
+        let dir = vec2(a.cos(), a.sin());
+        mesh.vertices.push(v(c + dir * ri));
+        mesh.vertices.push(Vertex { pos: c + dir * (ri - feather).max(0.0), uv: WHITE_UV, color: clear });
+        if s > 0 {
+            let i = f_in + (s * 2) as u32;
+            mesh.indices.extend_from_slice(&[i - 2, i - 1, i, i - 1, i + 1, i]);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 /// Пустая страница: значок в кружке, заголовок и подсказка, что сделать.
@@ -9211,8 +9468,34 @@ fn elide(p: &egui::Painter, text: &str, font: FontId, max_w: f32) -> String {
     chars[..lo].iter().collect::<String>().trim_end().to_string() + "…"
 }
 
+const IDLE_SLIM_SECS: f32 = 15.0;
+
+/// Может ли островок свернуться в тонкую полоску вверху экрана.
+fn idle_slim_eligible(no_slim: bool, mode_pill: bool, has_toast: bool, hidden: bool, busy_event: bool, idle_secs: f32) -> bool {
+    !no_slim && mode_pill && !has_toast && !hidden && !busy_event && idle_secs >= IDLE_SLIM_SECS
+}
+
+#[cfg(test)]
+mod slim_tests {
+    use super::*;
+    #[test]
+    fn idle_slim_rules() {
+        assert!(!idle_slim_eligible(false, true, false, false, false, 14.9));
+        assert!(idle_slim_eligible(false, true, false, false, false, 15.0));
+        assert!(!idle_slim_eligible(true, true, false, false, false, 60.0));
+        assert!(!idle_slim_eligible(false, false, false, false, false, 60.0));
+        assert!(!idle_slim_eligible(false, true, true, false, false, 60.0));
+        assert!(!idle_slim_eligible(false, true, false, true, false, 60.0));
+        assert!(!idle_slim_eligible(false, true, false, false, true, 60.0));
+    }
+}
+
+fn lum(c: Color32) -> f32 {
+    (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
+}
+
 fn switch_row(ui: &mut egui::Ui, on: &mut bool, title: &str, hint: &str) -> bool {
-    let h = if hint.is_empty() { 30.0 } else { 40.0 };
+    let h = if hint.is_empty() { 31.0 } else { 38.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -9220,25 +9503,29 @@ fn switch_row(ui: &mut egui::Ui, on: &mut bool, title: &str, hint: &str) -> bool
     let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), *on, 0.14);
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
     let p = ui.painter();
-    if hov > 0.0 {
-        p.rect_filled(r.expand2(vec2(6.0, 0.0)), Rounding::same(9.0), rgba(255, 255, 255, (12.0 * hov) as u8));
+    if hov > 0.01 {
+        p.rect_filled(r.expand2(vec2(7.0, -1.0)), Rounding::same(8.0), rgba(255, 255, 255, (9.0 * hov) as u8));
     }
-    let text = p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.right() - 48.0, r.bottom())));
+    let text = p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.right() - 42.0, r.bottom())));
     if hint.is_empty() {
-        text.text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(13.0), fg());
+        text.text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, title, semi(12.2), fg());
     } else {
-        text.text(pos2(r.left(), r.top() + 12.0), Align2::LEFT_CENTER, title, FontId::proportional(13.0), fg());
-        // длинная подсказка обрезается многоточием, а не краем переключателя
-        let hint = elide(&text, hint, FontId::proportional(11.0), r.width() - 54.0);
-        text.text(pos2(r.left(), r.top() + 29.0), Align2::LEFT_CENTER, hint, FontId::proportional(11.0), dim());
+        text.text(pos2(r.left(), r.top() + 12.0), Align2::LEFT_CENTER, title, semi(12.2), fg());
+        let hint = elide(&text, hint, FontId::proportional(10.5), r.width() - 46.0);
+        text.text(pos2(r.left(), r.top() + 27.0), Align2::LEFT_CENTER, hint, FontId::proportional(10.5), dim());
     }
-    let track = Rect::from_min_size(pos2(r.right() - 38.0, r.center().y - 10.0), vec2(36.0, 20.0));
+    // аккуратный переключатель 32×18 с контрастным бегунком (виден даже на светлом акценте «Графита»)
+    let track = Rect::from_min_size(pos2(r.right() - 32.0, r.center().y - 9.0), vec2(32.0, 18.0));
     let a = accent();
-    p.rect_filled(track, Rounding::same(10.0), rgba(255, 255, 255, 38));
-    if k > 0.0 {
-        p.rect_filled(track, Rounding::same(10.0), Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (k * 255.0) as u8));
+    let on_fill = Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), (k * 235.0) as u8);
+    p.rect_filled(track, Rounding::same(9.0), rgba(255, 255, 255, 22));
+    p.rect_stroke(track, Rounding::same(9.0), Stroke::new(1.0_f32, rgba(255, 255, 255, ((1.0 - k) * 20.0) as u8)));
+    if k > 0.01 {
+        p.rect_filled(track, Rounding::same(9.0), on_fill);
     }
-    p.circle_filled(pos2(track.left() + 10.0 + 16.0 * k, track.center().y), 7.5, Color32::WHITE);
+    let knob_on = if lum(a) > 0.62 { Color32::from_rgb(18, 20, 24) } else { Color32::WHITE };
+    let knob_off = Color32::from_rgb(220, 224, 232);
+    p.circle_filled(pos2(track.left() + 9.0 + 14.0 * k, track.center().y), 6.2, mix(knob_off, knob_on, k));
     resp.clicked()
 }
 

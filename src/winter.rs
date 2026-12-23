@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -24,19 +25,21 @@ pub struct Want {
     pub snow: bool,
     /// снег только когда активен рабочий стол (а не поверх программ)
     pub desk_only: bool,
+    /// сугробы на верхнем крае видимых окон
+    pub win_snow: bool,
     pub garland: bool,
     /// точка на мониторе острова (пиксели экрана)
     pub at: (i32, i32),
 }
 
-static WANT: Mutex<Want> = Mutex::new(Want { on: false, snow: false, desk_only: false, garland: false, at: (0, 0) });
+static WANT: Mutex<Want> = Mutex::new(Want { on: false, snow: false, desk_only: false, win_snow: false, garland: false, at: (0, 0) });
 static STARTED: AtomicBool = AtomicBool::new(false);
 
 pub fn set(w: Want) {
     if let Ok(mut cur) = WANT.lock() {
         *cur = w;
     }
-    if w.on && !STARTED.swap(true, Ordering::Relaxed) {
+    if w.on && (w.snow || w.garland || w.win_snow) && !STARTED.swap(true, Ordering::Relaxed) {
         let _ = std::thread::Builder::new().name("winter".into()).spawn(run);
     }
 }
@@ -280,104 +283,6 @@ impl Canvas {
         }
     }
 
-    /// Отрезок с мягким краем шириной width (в координатах монитора).
-    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: [f32; 3], a: f32) {
-        if a <= 0.004 {
-            return;
-        }
-        let pad = width * 0.5 + 1.5;
-        let Some(b) = self.clip(x0.min(x1) - pad, y0.min(y1) - pad, x0.max(x1) + pad, y0.max(y1) + pad) else { return };
-        self.mark(b);
-        let (w, oy) = (self.w as usize, self.oy as f32);
-        let (ex, ey) = (x1 - x0, y1 - y0);
-        let l2 = ex * ex + ey * ey;
-        let half = width * 0.5;
-        let px = self.pixels();
-        for y in b[1]..b[3] {
-            let py = y as f32 + oy + 0.5;
-            for x in b[0]..b[2] {
-                let qx = x as f32 + 0.5 - x0;
-                let qy = py - y0;
-                let t = if l2 > 0.0 { ((qx * ex + qy * ey) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                let d = ((qx - ex * t).powi(2) + (qy - ey * t).powi(2)).sqrt();
-                let cov = (half + 0.5 - d).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
-                }
-            }
-        }
-    }
-
-    /// Скруглённый цоколь лампочки (cx, top_y, half_w, h).
-    fn cap(&mut self, cx: f32, top_y: f32, hw: f32, h: f32, c: [f32; 3], a: f32) {
-        if a <= 0.004 {
-            return;
-        }
-        let Some(b) = self.clip(cx - hw - 1.5, top_y - 1.5, cx + hw + 1.5, top_y + h + 1.5) else { return };
-        self.mark(b);
-        let (w, oy) = (self.w as usize, self.oy as f32);
-        let cy = top_y + h * 0.5;
-        let hh = h * 0.5;
-        let r = 0.85 * hw.min(hh);
-        let px = self.pixels();
-        for y in b[1]..b[3] {
-            let dy = (y as f32 + oy + 0.5 - cy).abs() - (hh - r);
-            for x in b[0]..b[2] {
-                let dx = (x as f32 + 0.5 - cx).abs() - (hw - r);
-                let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
-                let cov = (0.5 - d).clamp(0.0, 1.0);
-                if cov > 0.0 {
-                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
-                }
-            }
-        }
-    }
-
-    /// Миниатюрная стеклянная лампа-капля (подвешена вертикально от neck_y вниз на len).
-    fn bulb_glass(&mut self, cx: f32, neck_y: f32, r_bot: f32, r_top: f32, len: f32, glow: [f32; 3], hot: [f32; 3], b_val: f32) {
-        if b_val <= 0.004 {
-            return;
-        }
-        let pad = r_bot + 2.0;
-        let Some(b) = self.clip(cx - pad, neck_y - 1.5, cx + pad, neck_y + len + r_bot + 2.0) else { return };
-        self.mark(b);
-        let (w, oy) = (self.w as usize, self.oy as f32);
-        let px = self.pixels();
-        for y in b[1]..b[3] {
-            let py = y as f32 + oy + 0.5;
-            let ty = ((py - neck_y) / len).clamp(0.0, 1.0);
-            // профиль груши: узкая горловина, плавно расширяется к скруглённому донышку
-            let s = ty * ty * (3.0 - 2.0 * ty);
-            let rad = r_top + (r_bot - r_top) * s;
-            let seg_y = neck_y + len * ty;
-            let dy = py - seg_y;
-            for x in b[0]..b[2] {
-                let dx = x as f32 + 0.5 - cx;
-                let d = (dx * dx + dy * dy).sqrt() - rad;
-                let cov = (0.6 - d).clamp(0.0, 1.0);
-                if cov <= 0.0 {
-                    continue;
-                }
-                // толщина стекла: центр ярче, края чуть теплее/насыщеннее
-                let edge = ((-d) / rad.max(0.5)).clamp(0.0, 1.0);
-                let core = edge.powf(0.55);
-                let col = [
-                    (glow[0] * (1.0 - core * 0.58) + hot[0] * core * 0.58).min(1.0),
-                    (glow[1] * (1.0 - core * 0.62) + hot[1] * core * 0.62).min(1.0),
-                    (glow[2] * (1.0 - core * 0.68) + hot[2] * core * 0.68).min(1.0),
-                ];
-                Self::over(&mut px[y as usize * w + x as usize], col, (0.72 + 0.28 * b_val) * cov);
-                // блик на левой верхней стенке стекла
-                let gx = (dx + r_bot * 0.34) / (r_bot * 0.34);
-                let gy = (py - (neck_y + len * 0.68)) / (len * 0.32);
-                let glint = (-2.6 * (gx * gx + gy * gy)).exp();
-                if glint > 0.08 {
-                    Self::over(&mut px[y as usize * w + x as usize], [1.0, 0.99, 0.96], 0.42 * glint * cov);
-                }
-            }
-        }
-    }
-
     fn free(&mut self) {
         unsafe {
             SelectObject(self.dc, self.old);
@@ -436,6 +341,130 @@ struct Scene {
     light_seed: Vec<(f32, f32)>,
     rng: Rng,
     t: f32,
+}
+
+/// Открытый участок верхнего края окна (в координатах монитора).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WinSpan {
+    id: u64,
+    win_l: f32,
+    win_r: f32,
+    top: f32,
+    l: f32,
+    r: f32,
+}
+
+/// Вычисляет видимые отрезки верхних границ окон по порядку Z (спереди назад).
+fn visible_top_spans(windows: &[(u64, [i32; 4])], mon: [i32; 4], max_spans: usize) -> Vec<WinSpan> {
+    let mut occluders: Vec<[i32; 4]> = Vec::new();
+    let mut out = Vec::new();
+    for &(id, rect) in windows {
+        let (wl, wt, wr, wb) = (rect[0], rect[1], rect[2], rect[3]);
+        if wr - wl < 120 || wb - wt < 60 {
+            continue;
+        }
+        // рисуем сугробы только на окнах, чей верхний край не упёрт в край монитора
+        if wt >= mon[1] + 4 && wt <= mon[3] - 48 && out.len() < max_spans {
+            let clip_l = wl.max(mon[0]);
+            let clip_r = wr.min(mon[2]);
+            if clip_r - clip_l >= 60 {
+                let mut segs = vec![(clip_l, clip_r)];
+                for occ in &occluders {
+                    if occ[1] <= wt + 2 && occ[3] >= wt - 10 {
+                        let mut next = Vec::with_capacity(segs.len() + 1);
+                        for (a, b) in segs {
+                            if occ[2] <= a || occ[0] >= b {
+                                next.push((a, b));
+                            } else {
+                                if occ[0] > a {
+                                    next.push((a, occ[0]));
+                                }
+                                if occ[2] < b {
+                                    next.push((occ[2], b));
+                                }
+                            }
+                        }
+                        segs = next;
+                        if segs.is_empty() {
+                            break;
+                        }
+                    }
+                }
+                for (a, b) in segs {
+                    // отступаем только от реальных скруглённых углов окна, не от места перекрытия
+                    let sl = if a == wl { a + 8 } else { a };
+                    let sr = if b == wr { b - 8 } else { b };
+                    if sr - sl >= 36 && out.len() < max_spans {
+                        out.push(WinSpan {
+                            id,
+                            win_l: (wl - mon[0]) as f32,
+                            win_r: (wr - mon[0]) as f32,
+                            top: (wt - mon[1]) as f32,
+                            l: (sl - mon[0]) as f32,
+                            r: (sr - mon[0]) as f32,
+                        });
+                    }
+                }
+            }
+        }
+        // само окно (включая развёрнутые) учитываем как перекрывающее для окон глубже
+        if wr > mon[0] && wl < mon[2] && wb > mon[1] && wt < mon[3] {
+            occluders.push(rect);
+        }
+    }
+    out
+}
+
+fn collect_window_spans(mon: [i32; 4], own_pid: u32) -> Vec<WinSpan> {
+    let mut wins: Vec<(u64, [i32; 4])> = Vec::with_capacity(24);
+    unsafe {
+        let mut h = GetTopWindow(None).unwrap_or_default();
+        let mut seen = 0usize;
+        while !h.0.is_null() && seen < 80 {
+            seen += 1;
+            let cur = h;
+            h = GetWindow(cur, GW_HWNDNEXT).unwrap_or_default();
+            if !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(cur, Some(&mut pid));
+            if pid == own_pid {
+                continue;
+            }
+            let ex = GetWindowLongW(cur, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TOOLWINDOW.0) != 0 || (ex & WS_EX_TRANSPARENT.0) != 0 {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(cur, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32).is_ok() && cloaked != 0 {
+                continue;
+            }
+            let mut buf = [0u16; 64];
+            let n = GetClassNameW(cur, &mut buf) as usize;
+            let cls = String::from_utf16_lossy(&buf[..n]);
+            if matches!(
+                cls.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "OstrovokWinter"
+                    | "ApplicationFrameInputSinkWindow"
+                    | "Windows.UI.Core.CoreWindow"
+            ) {
+                continue;
+            }
+            let mut rc = RECT::default();
+            let got = DwmGetWindowAttribute(cur, DWMWA_EXTENDED_FRAME_BOUNDS, &mut rc as *mut RECT as *mut _, std::mem::size_of::<RECT>() as u32).is_ok()
+                || GetWindowRect(cur, &mut rc).is_ok();
+            if !got {
+                continue;
+            }
+            wins.push((cur.0 as usize as u64, [rc.left, rc.top, rc.right, rc.bottom]));
+        }
+    }
+    visible_top_spans(&wins, mon, 20)
 }
 
 impl Scene {
@@ -499,10 +528,13 @@ impl Scene {
         });
     }
 
-    fn draw(&mut self, cv: &mut Canvas, garland: bool) {
+    fn draw(&mut self, cv: &mut Canvas, garland: bool, spans: &[WinSpan]) {
         cv.clear_dirty();
         let s = self.s;
         let h = self.h;
+        if !spans.is_empty() {
+            self.draw_win_snow(cv, spans);
+        }
         for f in &self.flakes {
             // появляются сверху и растворяются у низа экрана, а не обрываются
             let fade = smooth(0.0, 90.0 * s, f.y) * (1.0 - smooth(h * 0.8, h, f.y));
@@ -520,99 +552,147 @@ impl Scene {
         }
     }
 
-    /// Гирлянда: тёмный провисший провод с металлическими цоколями и тёплыми стеклянными лампами-каплями.
-    /// Без дешёвых мелких точек и резкого мигания: только мягкое дыхание нитей накаливания и плавная волна.
-    fn draw_garland(&mut self, cv: &mut Canvas) {
+    /// Аккуратные сугробы, лежащие на верхнем крае видимых окон (узор привязан к конкретному окну).
+    fn draw_win_snow(&self, cv: &mut Canvas, spans: &[WinSpan]) {
         let s = self.s;
-        let top = self.line - 42.0 * s;
-        let sag = 19.0 * s;
-        let n = (self.w / (360.0 * s)).round().max(1.0);
-        let span = self.w / n;
-        // реалистичный провис: плавная цепная дуга (cosh-подобная парабола)
-        let wire_y = |x: f32| {
-            let u = (x / span).fract() * 2.0 - 1.0;
-            top + sag * (1.0 - u * u)
-        };
-        let wire2_y = |x: f32| {
-            let u = (x / span).fract() * 2.0 - 1.0;
-            top + 2.0 * s + (sag + 4.0 * s) * (1.0 - u * u)
-        };
-        // основной и тонкий парный кабель (тёмный провод + еле заметный верхний блик)
-        if let Some(b) = cv.clip(0.0, top - 2.0, self.w, top + sag + 8.0 * s) {
+        let max_up = 9.5 * s;
+        let max_dn = 6.5 * s;
+        for sp in spans {
+            let Some(b) = cv.clip(sp.l - 1.0, sp.top - max_up, sp.r + 1.0, sp.top + max_dn) else { continue };
             cv.mark(b);
-            let (w, oy) = (cv.w as usize, cv.oy as f32);
-            let th_main = 0.85 * s;
-            let th_sub = 0.45 * s;
+            let h0 = (sp.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / u32::MAX as f32;
+            let p1 = h0 * std::f32::consts::TAU;
+            let p2 = p1 * 1.73 + 1.2;
+            let p3 = p1 * 2.91 + 0.7;
+            let win_w = (sp.win_r - sp.win_l).max(1.0);
+            let (cw, oy) = (cv.w as usize, cv.oy as f32);
             let px = cv.pixels();
             for x in b[0]..b[2] {
                 let fx = x as f32 + 0.5;
-                let y1 = wire_y(fx);
-                let y2 = wire2_y(fx);
+                if fx < sp.l || fx > sp.r {
+                    continue;
+                }
+                let lx = fx - sp.win_l;
+                // плавные сугробы, сходящие на нет к настоящим скруглённым углам окна
+                let end_taper = smooth(sp.win_l + 5.0 * s, sp.win_l + 24.0 * s, fx) * (1.0 - smooth(sp.win_r - 24.0 * s, sp.win_r - 5.0 * s, fx));
+                if end_taper <= 0.01 {
+                    continue;
+                }
+                let wave = 0.50
+                    + 0.24 * (lx / (46.0 * s) + p1).sin()
+                    + 0.16 * (lx / (21.0 * s) + p2).sin()
+                    + 0.10 * (lx / (11.5 * s) + p3).sin();
+                // верхняя горка сугроба и лёгкий наплыв вниз на кромку окна
+                let up = (2.0 + 4.6 * wave) * s * end_taper;
+                let dn = (0.8 + 1.3 * (0.5 + 0.5 * (lx / (29.0 * s) + p2).cos())) * s * end_taper;
+                // изредка маленькие сосульки на широких участках
+                let icicle_phase = (lx / (115.0 * s) + h0 * 5.0).sin();
+                let icicle = if win_w > 220.0 * s && icicle_phase > 0.965 {
+                    let k = ((icicle_phase - 0.965) / 0.035).clamp(0.0, 1.0);
+                    k * k * 3.6 * s * end_taper
+                } else {
+                    0.0
+                };
+                let y_top = sp.top - up;
+                let y_bot = sp.top + dn + icicle;
+                // редкий тихий блеск на гребне
+                let spark = ((lx / (17.0 * s) + p3).sin() * (self.t * 1.4 + lx * 0.07 + p1).sin()).max(0.0).powi(10);
                 for y in b[1]..b[3] {
                     let fy = y as f32 + oy + 0.5;
-                    let d2 = (fy - y2).abs();
-                    let c2 = (th_sub + 0.45 - d2).clamp(0.0, 1.0);
-                    if c2 > 0.0 {
-                        Canvas::over(&mut px[y as usize * w + x as usize], [0.10, 0.10, 0.11], 0.42 * c2);
+                    // мягкая контактная тень под снегом — читается даже на белых заголовках
+                    if fy >= sp.top + dn * 0.55 && fy <= sp.top + dn + 1.7 * s {
+                        let st = 1.0 - ((fy - (sp.top + dn * 0.55)) / (dn * 0.45 + 1.7 * s)).clamp(0.0, 1.0);
+                        Canvas::over(&mut px[y as usize * cw + x as usize], [0.08, 0.12, 0.20], 0.28 * st * end_taper);
                     }
-                    let d1 = (fy - y1).abs();
-                    let c1 = (th_main + 0.45 - d1).clamp(0.0, 1.0);
-                    if c1 > 0.0 {
-                        let sheen = if fy < y1 { 0.09 } else { 0.0 };
-                        Canvas::over(&mut px[y as usize * w + x as usize], [0.09 + sheen, 0.09 + sheen, 0.10 + sheen], 0.82 * c1);
+                    let d_top = fy - y_top;
+                    let d_bot = y_bot - fy;
+                    let cov = (d_top.min(d_bot) + 0.65).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        let t = ((fy - y_top) / (y_bot - y_top).max(0.5)).clamp(0.0, 1.0);
+                        let is_ice = fy > sp.top + dn;
+                        let col = if is_ice {
+                            [0.86, 0.94, 1.0]
+                        } else {
+                            // светлый тёпло-белый гребень и холодная нижняя кромка
+                            let sh = t * t;
+                            [0.99 - 0.14 * sh, 0.995 - 0.09 * sh, 1.0 - 0.02 * sh]
+                        };
+                        let alpha = if is_ice { 0.58 * cov } else { (0.86 + 0.10 * (1.0 - t)) * cov };
+                        Canvas::over(&mut px[y as usize * cw + x as usize], col, alpha);
+                        // яркий микро-блик по самому верху сугроба
+                        if !is_ice && d_top >= -0.3 && d_top <= 1.2 * s {
+                            let crest = 1.0 - (d_top / (1.2 * s)).clamp(0.0, 1.0);
+                            Canvas::over(&mut px[y as usize * cw + x as usize], [1.0, 1.0, 1.0], (0.35 + 0.55 * spark) * crest * cov);
+                        }
                     }
                 }
             }
         }
-        // аккуратные тёмные зажимы в точках подвеса дуг
+    }
+
+    /// Нежная тонкая нить-роса с крошечными тёплыми микро-светодиодами (без огромных ламп).
+    fn draw_garland(&mut self, cv: &mut Canvas) {
+        let s = self.s;
+        let top = self.line - 18.0 * s;
+        let sag = 8.5 * s;
+        let n = (self.w / (270.0 * s)).round().max(1.0);
+        let span = self.w / n;
+        let wire_y = |x: f32| {
+            let u = (x / span).fract() * 2.0 - 1.0;
+            top + sag * (1.0 - u * u)
+        };
+        // сверхтонкая проволока с мягким краем
+        if let Some(b) = cv.clip(0.0, top - 1.5, self.w, top + sag + 3.0 * s) {
+            cv.mark(b);
+            let (w, oy) = (cv.w as usize, cv.oy as f32);
+            let th = 0.48 * s;
+            let px = cv.pixels();
+            for x in b[0]..b[2] {
+                let wy = wire_y(x as f32 + 0.5);
+                for y in b[1]..b[3] {
+                    let fy = y as f32 + oy + 0.5;
+                    let cov = (th + 0.45 - (fy - wy).abs()).clamp(0.0, 1.0);
+                    if cov > 0.0 {
+                        Canvas::over(&mut px[y as usize * w + x as usize], [0.22, 0.21, 0.20], 0.46 * cov);
+                    }
+                }
+            }
+        }
+        // едва заметные крепления в вершинах дуг
         let mut anchor_x = 0.0;
         while anchor_x <= self.w + 1.0 {
-            cv.disc(anchor_x, top + 0.4 * s, 1.9 * s, [0.12, 0.12, 0.13], 0.90, 0.7 * s);
-            cv.disc(anchor_x, top + 0.1 * s, 0.7 * s, [0.32, 0.30, 0.28], 0.65, 0.5 * s);
+            cv.disc(anchor_x, top, 0.95 * s, [0.20, 0.19, 0.18], 0.62, 0.45 * s);
             anchor_x += span;
         }
-        // тёплые оттенки ламп Эдисона: янтарь, шампанское, мягкое золото, кремовый
+        // спокойная палитра микро-диодов: шампанское, тёплый белый, жемчуг, мягкий мёд
         const PALETTE: [([f32; 3], [f32; 3]); 4] = [
-            ([1.00, 0.66, 0.28], [1.00, 0.96, 0.82]),
-            ([1.00, 0.74, 0.40], [1.00, 0.97, 0.88]),
-            ([0.98, 0.60, 0.24], [1.00, 0.93, 0.76]),
-            ([1.00, 0.80, 0.52], [1.00, 0.98, 0.92]),
+            ([1.00, 0.84, 0.58], [1.00, 0.98, 0.93]),
+            ([1.00, 0.92, 0.78], [1.00, 0.99, 0.96]),
+            ([0.96, 0.94, 1.00], [1.00, 1.00, 1.00]),
+            ([1.00, 0.78, 0.46], [1.00, 0.96, 0.88]),
         ];
-        let step = 48.0 * s;
+        let step = 24.0 * s;
         let count = (self.w / step) as usize + 1;
         for i in 0..count {
             let x = (i as f32 + 0.5) * step;
-            if x > self.w + 20.0 {
+            if x > self.w + 10.0 {
                 break;
             }
             let wy = wire_y(x);
             let (speed, phase) = self.light_seed[i % self.light_seed.len()];
-            // мягкий вынос вниз: лёгкая ручная неровность
-            let drop = (3.0 + 3.2 * (i as f32 * 2.13).sin().abs()) * s;
-            let breathe = 0.78 + 0.22 * (self.t * speed * 0.75 + phase).sin();
-            let wave = ((x / (680.0 * s)) - self.t * 0.22).sin().max(0.0).powi(8);
-            let b = (breathe + 0.28 * wave).min(1.0);
+            let drop = (0.6 + 1.4 * ((i as f32 * 1.91).sin().abs())) * s;
+            let breathe = 0.74 + 0.26 * (self.t * speed * 0.85 + phase).sin();
+            let wave = ((x / (560.0 * s)) - self.t * 0.24).sin().max(0.0).powi(8);
+            let b = (breathe + 0.26 * wave).min(1.0);
             let (glow, hot) = PALETTE[i % PALETTE.len()];
+            let ly = wy + drop;
 
-            let cap_y = wy + drop;
-            let neck_y = cap_y + 2.8 * s;
-            let bulb_len = 5.4 * s;
-            let bulb_cy = neck_y + bulb_len * 0.82;
-
-            // многослойный оптический ореол (рисуем до стекла и цоколя)
-            cv.blob(x, bulb_cy, 26.0 * s, glow, 0.115 * b);
-            cv.blob(x, bulb_cy, 11.5 * s, glow, 0.24 * b);
-            cv.blob(x, bulb_cy, 5.8 * s, hot, 0.30 * b);
-
-            // короткий вертикальный провод + тёмный цоколь с латунным кольцом
-            cv.line(x, wy, x, cap_y + 0.4 * s, 0.9 * s, [0.10, 0.10, 0.11], 0.86);
-            cv.cap(x, cap_y, 1.9 * s, 3.0 * s, [0.14, 0.13, 0.12], 0.96);
-            cv.cap(x, cap_y + 2.1 * s, 2.15 * s, 0.9 * s, [0.42, 0.34, 0.24], 0.88);
-
-            // сама стеклянная лампа-капля + светящаяся нить накаливания
-            cv.bulb_glass(x, neck_y, 3.2 * s, 1.55 * s, bulb_len, glow, hot, b);
-            cv.line(x, neck_y + 1.5 * s, x, neck_y + bulb_len * 0.78, 0.75 * s, [1.0, 0.99, 0.92], 0.88 * b);
-            cv.disc(x, neck_y + bulb_len * 0.76, 1.05 * s, [1.0, 0.99, 0.94], 0.92 * b, 0.9 * s);
+            // деликатное сияние (маленький ореол, без рыжих пятен)
+            cv.blob(x, ly, 9.0 * s, glow, 0.068 * b);
+            cv.blob(x, ly, 4.0 * s, glow, 0.22 * b);
+            // сам микро-диод «капля росы» + острая белая сердцевина
+            cv.disc(x, ly, 1.15 * s, hot, 0.94 * b, 0.55 * s);
+            cv.disc(x, ly, 0.55 * s, [1.0, 1.0, 1.0], 0.96 * b, 0.35 * s);
         }
     }
 }
@@ -755,19 +835,32 @@ fn run() {
         let dt = last.elapsed().as_secs_f32().min(0.1);
         last = Instant::now();
         sc.step(dt, snowing);
+        let own_pid = std::process::id();
+        let spans = if want.win_snow { collect_window_spans(mon, own_pid) } else { Vec::new() };
         let full = sc.needs_full(snowing);
-        if !full && !want.garland {
+        if !full && !want.garland && spans.is_empty() {
             drop_window(&mut hwnd, &mut canvas);
             shown = false;
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(220));
             continue;
         }
-        // окно: весь монитор, когда идёт снег, иначе — полоса у панели задач (со свечением огоньков)
+        // окно: весь монитор при снегопаде, иначе минимальная полоса под гирлянду и/или сугробы (шаг 32 px)
         let (oy, ch) = if full {
             (0, h)
         } else {
-            let top = ((line as f32 - 86.0 * sc.s) as i32).clamp(0, (h - 1).max(0));
-            (top, ((line as f32 + 12.0 * sc.s) as i32).min(h) - top)
+            let mut min_y = h;
+            let mut max_y = 0;
+            if want.garland {
+                min_y = min_y.min(((line as f32 - 42.0 * sc.s) as i32).max(0));
+                max_y = max_y.max(((line as f32 + 12.0 * sc.s) as i32).min(h));
+            }
+            for sp in &spans {
+                min_y = min_y.min(((sp.top - 12.0 * sc.s) as i32).max(0));
+                max_y = max_y.max(((sp.top + 10.0 * sc.s) as i32).min(h));
+            }
+            let top = (min_y & !31).clamp(0, (h - 1).max(0));
+            let bot = ((max_y + 31) & !31).clamp(top + 1, h);
+            (top, bot - top)
         };
         if hwnd.is_none() {
             hwnd = create_window();
@@ -791,7 +884,7 @@ fn run() {
             std::thread::sleep(Duration::from_millis(1000));
             continue;
         };
-        sc.draw(cv, want.garland);
+        sc.draw(cv, want.garland, &spans);
         unsafe {
             let screen = GetDC(None);
             let pt = POINT { x: mon[0], y: mon[1] + oy };
@@ -805,7 +898,7 @@ fn run() {
                 shown = true;
             }
         }
-        let frame = if full { Duration::from_millis(50) } else { Duration::from_millis(80) };
+        let frame = if full { Duration::from_millis(50) } else if !spans.is_empty() { Duration::from_millis(65) } else { Duration::from_millis(80) };
         std::thread::sleep(frame.saturating_sub(last.elapsed()));
     }
 }
@@ -862,22 +955,40 @@ mod tests {
         assert!(sc.flakes.is_empty());
         assert!(!sc.needs_full(false));
     }
+
+    #[test]
+    fn win_snow_occlusion_and_skip_maximized() {
+        let mon = [0, 0, 1920, 1080];
+        let wins = [
+            // развёрнутое сбоку слева перекрывает часть нижнего окна, но само у края экрана — без сугроба
+            (1, [0, 0, 500, 1040]),
+            // переднее окно посередине
+            (2, [400, 140, 1000, 620]),
+            // окно сзади: его верх перекрыт окном 2 по [400..1000]
+            (3, [200, 160, 1300, 700]),
+        ];
+        let spans = visible_top_spans(&wins, mon, 10);
+        // окно 1 пропущено (у mon.top), но перекрывает [400..500] окна 2; у окна 3 — только справа от 1000
+        assert_eq!(spans.len(), 2);
+        assert_eq!((spans[0].id, spans[0].l as i32, spans[0].r as i32), (2, 500, 992));
+        assert_eq!((spans[1].id, spans[1].l as i32, spans[1].r as i32), (3, 1000, 1292));
+    }
 }
 
 #[cfg(test)]
 mod render_dump {
     use super::*;
 
-    /// Рисует полосу гирлянды поверх серого фона в PNG (OSTROVOK_DUMP=путь) — для глазной проверки.
+    /// Рисует полосу гирлянды поверх тёмного и светлого фона в PNG (OSTROVOK_DUMP=путь).
     #[test]
     #[ignore]
     fn dump_garland() {
         let Some(path) = std::env::var_os("OSTROVOK_DUMP") else { return };
-        let (w, h, line) = (900, 120, 110);
+        let (w, h, line) = (900, 64, 54);
         let mut sc = Scene::new(w, 1080, line);
         sc.t = 3.0;
         let mut cv = Canvas::new(w, h, 0).unwrap();
-        sc.draw(&mut cv, true);
+        sc.draw(&mut cv, true, &[]);
         let mut img = image::RgbImage::new(w as u32, h as u32);
         let mut bad = 0;
         for (i, p) in cv.pixels().iter().enumerate() {
@@ -885,9 +996,44 @@ mod render_dump {
             if r > a || g > a || b > a {
                 bad += 1;
             }
-            let bg = if (i % w as usize) < 450 { 30 } else { 200 };
+            let bg = if (i % w as usize) < 450 { 22 } else { 215 };
             let mix = |c: u32| (c + bg * (255 - a) / 255).min(255) as u8;
             img.put_pixel((i % w as usize) as u32, (i / w as usize) as u32, image::Rgb([mix(r), mix(g), mix(b)]));
+        }
+        img.save(path).unwrap();
+        assert_eq!(bad, 0, "цвет больше альфы — неверная умноженная альфа");
+    }
+
+    /// Рисует сугробы на условных окнах (тёмном, светлом и частично перекрытом) в PNG (OSTROVOK_DUMP_WINSNOW=путь).
+    #[test]
+    #[ignore]
+    fn dump_win_snow() {
+        let Some(path) = std::env::var_os("OSTROVOK_DUMP_WINSNOW") else { return };
+        let (w, h) = (900, 260);
+        let mut sc = Scene::new(w, 1080, 1080);
+        sc.t = 1.5;
+        let wins = [(10, [40, 50, 420, 230]), (20, [340, 105, 840, 240])];
+        let spans = visible_top_spans(&wins, [0, 0, w, h], 10);
+        let mut cv = Canvas::new(w, h, 0).unwrap();
+        sc.draw(&mut cv, false, &spans);
+        let mut img = image::RgbImage::new(w as u32, h as u32);
+        let mut bad = 0;
+        for (i, p) in cv.pixels().iter().enumerate() {
+            let (x, y) = ((i % w as usize) as i32, (i / w as usize) as i32);
+            let (a, r, g, b) = ((p >> 24) & 255, (p >> 16) & 255, (p >> 8) & 255, p & 255);
+            if r > a || g > a || b > a {
+                bad += 1;
+            }
+            // фон: рабочий стол + тёмное переднее окно + светлое заднее окно
+            let bg = if (40..420).contains(&x) && (50..230).contains(&y) {
+                [28u32, 30, 36]
+            } else if (340..840).contains(&x) && (105..240).contains(&y) {
+                [235u32, 237, 240]
+            } else {
+                [18u32, 22, 30]
+            };
+            let mix = |c: u32, b: u32| (c + b * (255 - a) / 255).min(255) as u8;
+            img.put_pixel(x as u32, y as u32, image::Rgb([mix(r, bg[0]), mix(g, bg[1]), mix(b, bg[2])]));
         }
         img.save(path).unwrap();
         assert_eq!(bad, 0, "цвет больше альфы — неверная умноженная альфа");
@@ -917,7 +1063,7 @@ mod snow_dump {
             f.y -= 300.0;
         }
         let mut cv = Canvas::new(w, h, 0).unwrap();
-        sc.draw(&mut cv, false);
+        sc.draw(&mut cv, false, &[]);
         let mut img = image::RgbImage::new(w as u32, h as u32);
         for (i, p) in cv.pixels().iter().enumerate() {
             let (a, r, g, b) = ((p >> 24) & 255, (p >> 16) & 255, (p >> 8) & 255, p & 255);

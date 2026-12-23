@@ -82,6 +82,12 @@ pub struct Settings {
     /// без гирлянды над панелью задач
     #[serde(default)]
     pub ny_no_garland: bool,
+    /// без снега на верхних краях окон
+    #[serde(default)]
+    pub ny_no_win_snow: bool,
+    /// не сворачивать островок в тонкую полоску в покое
+    #[serde(default)]
+    pub no_slim: bool,
     /// версия, которая запускалась в прошлый раз, — чтобы сказать «обновлено»
     #[serde(default)]
     pub last_version: String,
