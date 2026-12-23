@@ -280,6 +280,104 @@ impl Canvas {
         }
     }
 
+    /// Отрезок с мягким краем шириной width (в координатах монитора).
+    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: [f32; 3], a: f32) {
+        if a <= 0.004 {
+            return;
+        }
+        let pad = width * 0.5 + 1.5;
+        let Some(b) = self.clip(x0.min(x1) - pad, y0.min(y1) - pad, x0.max(x1) + pad, y0.max(y1) + pad) else { return };
+        self.mark(b);
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let (ex, ey) = (x1 - x0, y1 - y0);
+        let l2 = ex * ex + ey * ey;
+        let half = width * 0.5;
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let py = y as f32 + oy + 0.5;
+            for x in b[0]..b[2] {
+                let qx = x as f32 + 0.5 - x0;
+                let qy = py - y0;
+                let t = if l2 > 0.0 { ((qx * ex + qy * ey) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let d = ((qx - ex * t).powi(2) + (qy - ey * t).powi(2)).sqrt();
+                let cov = (half + 0.5 - d).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
+                }
+            }
+        }
+    }
+
+    /// Скруглённый цоколь лампочки (cx, top_y, half_w, h).
+    fn cap(&mut self, cx: f32, top_y: f32, hw: f32, h: f32, c: [f32; 3], a: f32) {
+        if a <= 0.004 {
+            return;
+        }
+        let Some(b) = self.clip(cx - hw - 1.5, top_y - 1.5, cx + hw + 1.5, top_y + h + 1.5) else { return };
+        self.mark(b);
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let cy = top_y + h * 0.5;
+        let hh = h * 0.5;
+        let r = 0.85 * hw.min(hh);
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let dy = (y as f32 + oy + 0.5 - cy).abs() - (hh - r);
+            for x in b[0]..b[2] {
+                let dx = (x as f32 + 0.5 - cx).abs() - (hw - r);
+                let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) - r;
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov > 0.0 {
+                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov);
+                }
+            }
+        }
+    }
+
+    /// Миниатюрная стеклянная лампа-капля (подвешена вертикально от neck_y вниз на len).
+    fn bulb_glass(&mut self, cx: f32, neck_y: f32, r_bot: f32, r_top: f32, len: f32, glow: [f32; 3], hot: [f32; 3], b_val: f32) {
+        if b_val <= 0.004 {
+            return;
+        }
+        let pad = r_bot + 2.0;
+        let Some(b) = self.clip(cx - pad, neck_y - 1.5, cx + pad, neck_y + len + r_bot + 2.0) else { return };
+        self.mark(b);
+        let (w, oy) = (self.w as usize, self.oy as f32);
+        let px = self.pixels();
+        for y in b[1]..b[3] {
+            let py = y as f32 + oy + 0.5;
+            let ty = ((py - neck_y) / len).clamp(0.0, 1.0);
+            // профиль груши: узкая горловина, плавно расширяется к скруглённому донышку
+            let s = ty * ty * (3.0 - 2.0 * ty);
+            let rad = r_top + (r_bot - r_top) * s;
+            let seg_y = neck_y + len * ty;
+            let dy = py - seg_y;
+            for x in b[0]..b[2] {
+                let dx = x as f32 + 0.5 - cx;
+                let d = (dx * dx + dy * dy).sqrt() - rad;
+                let cov = (0.6 - d).clamp(0.0, 1.0);
+                if cov <= 0.0 {
+                    continue;
+                }
+                // толщина стекла: центр ярче, края чуть теплее/насыщеннее
+                let edge = ((-d) / rad.max(0.5)).clamp(0.0, 1.0);
+                let core = edge.powf(0.55);
+                let col = [
+                    (glow[0] * (1.0 - core * 0.58) + hot[0] * core * 0.58).min(1.0),
+                    (glow[1] * (1.0 - core * 0.62) + hot[1] * core * 0.62).min(1.0),
+                    (glow[2] * (1.0 - core * 0.68) + hot[2] * core * 0.68).min(1.0),
+                ];
+                Self::over(&mut px[y as usize * w + x as usize], col, (0.72 + 0.28 * b_val) * cov);
+                // блик на левой верхней стенке стекла
+                let gx = (dx + r_bot * 0.34) / (r_bot * 0.34);
+                let gy = (py - (neck_y + len * 0.68)) / (len * 0.32);
+                let glint = (-2.6 * (gx * gx + gy * gy)).exp();
+                if glint > 0.08 {
+                    Self::over(&mut px[y as usize * w + x as usize], [1.0, 0.99, 0.96], 0.42 * glint * cov);
+                }
+            }
+        }
+    }
+
     fn free(&mut self) {
         unsafe {
             SelectObject(self.dc, self.old);
@@ -422,44 +520,99 @@ impl Scene {
         }
     }
 
-    /// Гирлянда: тонкая нить с тёплыми огоньками-светлячками, длинными дугами над панелью задач.
-    /// Огоньки не мигают узорами, а дышат вразнобой, и изредка по нити медленно проходит тёплая волна.
+    /// Гирлянда: тёмный провисший провод с металлическими цоколями и тёплыми стеклянными лампами-каплями.
+    /// Без дешёвых мелких точек и резкого мигания: только мягкое дыхание нитей накаливания и плавная волна.
     fn draw_garland(&mut self, cv: &mut Canvas) {
         let s = self.s;
-        let top = self.line - 30.0 * s;
-        let sag = 16.0 * s;
-        let n = (self.w / (320.0 * s)).round().max(1.0);
+        let top = self.line - 42.0 * s;
+        let sag = 19.0 * s;
+        let n = (self.w / (360.0 * s)).round().max(1.0);
         let span = self.w / n;
-        let wire_y = |x: f32| top + sag * (std::f32::consts::PI * ((x / span).fract())).sin();
-        // нить — едва заметная
-        if let Some(b) = cv.clip(0.0, top - 2.0, self.w, top + sag + 2.0) {
+        // реалистичный провис: плавная цепная дуга (cosh-подобная парабола)
+        let wire_y = |x: f32| {
+            let u = (x / span).fract() * 2.0 - 1.0;
+            top + sag * (1.0 - u * u)
+        };
+        let wire2_y = |x: f32| {
+            let u = (x / span).fract() * 2.0 - 1.0;
+            top + 2.0 * s + (sag + 4.0 * s) * (1.0 - u * u)
+        };
+        // основной и тонкий парный кабель (тёмный провод + еле заметный верхний блик)
+        if let Some(b) = cv.clip(0.0, top - 2.0, self.w, top + sag + 8.0 * s) {
             cv.mark(b);
             let (w, oy) = (cv.w as usize, cv.oy as f32);
-            let th = 0.45 * s;
+            let th_main = 0.85 * s;
+            let th_sub = 0.45 * s;
             let px = cv.pixels();
             for x in b[0]..b[2] {
-                let y0 = wire_y(x as f32 + 0.5);
+                let fx = x as f32 + 0.5;
+                let y1 = wire_y(fx);
+                let y2 = wire2_y(fx);
                 for y in b[1]..b[3] {
-                    let d = (y as f32 + oy + 0.5 - y0).abs();
-                    let cov = (th + 0.5 - d).clamp(0.0, 1.0);
-                    if cov > 0.0 {
-                        Canvas::over(&mut px[y as usize * w + x as usize], [0.08, 0.07, 0.05], 0.45 * cov);
+                    let fy = y as f32 + oy + 0.5;
+                    let d2 = (fy - y2).abs();
+                    let c2 = (th_sub + 0.45 - d2).clamp(0.0, 1.0);
+                    if c2 > 0.0 {
+                        Canvas::over(&mut px[y as usize * w + x as usize], [0.10, 0.10, 0.11], 0.42 * c2);
+                    }
+                    let d1 = (fy - y1).abs();
+                    let c1 = (th_main + 0.45 - d1).clamp(0.0, 1.0);
+                    if c1 > 0.0 {
+                        let sheen = if fy < y1 { 0.09 } else { 0.0 };
+                        Canvas::over(&mut px[y as usize * w + x as usize], [0.09 + sheen, 0.09 + sheen, 0.10 + sheen], 0.82 * c1);
                     }
                 }
             }
         }
-        let step = 22.0 * s;
+        // аккуратные тёмные зажимы в точках подвеса дуг
+        let mut anchor_x = 0.0;
+        while anchor_x <= self.w + 1.0 {
+            cv.disc(anchor_x, top + 0.4 * s, 1.9 * s, [0.12, 0.12, 0.13], 0.90, 0.7 * s);
+            cv.disc(anchor_x, top + 0.1 * s, 0.7 * s, [0.32, 0.30, 0.28], 0.65, 0.5 * s);
+            anchor_x += span;
+        }
+        // тёплые оттенки ламп Эдисона: янтарь, шампанское, мягкое золото, кремовый
+        const PALETTE: [([f32; 3], [f32; 3]); 4] = [
+            ([1.00, 0.66, 0.28], [1.00, 0.96, 0.82]),
+            ([1.00, 0.74, 0.40], [1.00, 0.97, 0.88]),
+            ([0.98, 0.60, 0.24], [1.00, 0.93, 0.76]),
+            ([1.00, 0.80, 0.52], [1.00, 0.98, 0.92]),
+        ];
+        let step = 48.0 * s;
         let count = (self.w / step) as usize + 1;
         for i in 0..count {
             let x = (i as f32 + 0.5) * step;
-            let y = wire_y(x) + 0.5 * s;
+            if x > self.w + 20.0 {
+                break;
+            }
+            let wy = wire_y(x);
             let (speed, phase) = self.light_seed[i % self.light_seed.len()];
-            let breathe = 0.7 + 0.3 * (self.t * speed + phase).sin();
-            let wave = ((x / (520.0 * s)) - self.t * 0.35).sin().max(0.0).powi(6);
-            let b = (breathe + 0.3 * wave).min(1.0);
-            cv.blob(x, y, 10.0 * s, [1.0, 0.62, 0.28], 0.16 * b);
-            cv.blob(x, y, 3.6 * s, [1.0, 0.80, 0.52], 0.42 * b);
-            cv.disc(x, y, 1.05 * s, [1.0, 0.96, 0.86], 0.95 * b, 0.6 * s);
+            // мягкий вынос вниз: лёгкая ручная неровность
+            let drop = (3.0 + 3.2 * (i as f32 * 2.13).sin().abs()) * s;
+            let breathe = 0.78 + 0.22 * (self.t * speed * 0.75 + phase).sin();
+            let wave = ((x / (680.0 * s)) - self.t * 0.22).sin().max(0.0).powi(8);
+            let b = (breathe + 0.28 * wave).min(1.0);
+            let (glow, hot) = PALETTE[i % PALETTE.len()];
+
+            let cap_y = wy + drop;
+            let neck_y = cap_y + 2.8 * s;
+            let bulb_len = 5.4 * s;
+            let bulb_cy = neck_y + bulb_len * 0.82;
+
+            // многослойный оптический ореол (рисуем до стекла и цоколя)
+            cv.blob(x, bulb_cy, 26.0 * s, glow, 0.115 * b);
+            cv.blob(x, bulb_cy, 11.5 * s, glow, 0.24 * b);
+            cv.blob(x, bulb_cy, 5.8 * s, hot, 0.30 * b);
+
+            // короткий вертикальный провод + тёмный цоколь с латунным кольцом
+            cv.line(x, wy, x, cap_y + 0.4 * s, 0.9 * s, [0.10, 0.10, 0.11], 0.86);
+            cv.cap(x, cap_y, 1.9 * s, 3.0 * s, [0.14, 0.13, 0.12], 0.96);
+            cv.cap(x, cap_y + 2.1 * s, 2.15 * s, 0.9 * s, [0.42, 0.34, 0.24], 0.88);
+
+            // сама стеклянная лампа-капля + светящаяся нить накаливания
+            cv.bulb_glass(x, neck_y, 3.2 * s, 1.55 * s, bulb_len, glow, hot, b);
+            cv.line(x, neck_y + 1.5 * s, x, neck_y + bulb_len * 0.78, 0.75 * s, [1.0, 0.99, 0.92], 0.88 * b);
+            cv.disc(x, neck_y + bulb_len * 0.76, 1.05 * s, [1.0, 0.99, 0.94], 0.92 * b, 0.9 * s);
         }
     }
 }
@@ -613,8 +766,8 @@ fn run() {
         let (oy, ch) = if full {
             (0, h)
         } else {
-            let top = ((line as f32 - 52.0 * sc.s) as i32).clamp(0, (h - 1).max(0));
-            (top, ((line as f32 + 8.0 * sc.s) as i32).min(h) - top)
+            let top = ((line as f32 - 86.0 * sc.s) as i32).clamp(0, (h - 1).max(0));
+            (top, ((line as f32 + 12.0 * sc.s) as i32).min(h) - top)
         };
         if hwnd.is_none() {
             hwnd = create_window();

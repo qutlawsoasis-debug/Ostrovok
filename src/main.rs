@@ -1,19 +1,13 @@
 #![windows_subsystem = "windows"]
 //! Островок — живая панель в верхней части экрана Windows.
 
-mod ai;
 mod fx;
 mod game;
-mod convert;
-mod ears;
 mod glass;
 mod install;
-mod jarvis;
-mod jarvis_ui;
 mod meter;
 mod place;
 mod quiet;
-mod setup;
 mod sound;
 mod live;
 mod media;
@@ -21,7 +15,6 @@ mod pult;
 mod store;
 mod update;
 mod sys;
-mod voice;
 mod weather;
 mod free;
 mod winter;
@@ -45,15 +38,14 @@ fn fg() -> Color32 {
     let c = theme().fg;
     Color32::from_rgb(c[0], c[1], c[2])
 }
-/// Второй цвет для данных (кольца, графики) рядом с акцентом: в холодных темах — голубой,
-/// в тёплой «Кофе» — песочный, чтобы голубое не выбивалось из кофейной гаммы.
+/// Второй приглушённый цвет для графиков/колец (в тон темы, без кричащей радуги).
 fn data2() -> Color32 {
-    if theme().flat { Color32::from_rgb(214, 188, 150) } else { Color32::from_rgb(0x8F, 0xD3, 0xFF) }
+    mix(accent(), fg(), 0.55)
 }
 
-/// Цвет смысловой шкалы (температура) в выбранной теме: в плоской — приглушён к тексту.
+/// Цвет смысловой шкалы (температура, нагрузка), мягко вписанный в тему.
 fn soften(c: Color32) -> Color32 {
-    if theme().flat { mix(c, fg(), 0.65) } else { c }
+    mix(c, fg(), 0.58)
 }
 
 /// Второстепенный цвет текста выбранной темы.
@@ -66,28 +58,20 @@ struct Theme {
     name: &'static str,
     accent: [u8; 3],
     glass: [u8; 3],
-    /// основной и второстепенный цвет текста
     fg: [u8; 3],
     dim: [u8; 3],
-    /// плоские карточки: без стеклянных бликов и обводок, блоки разделяет воздух
     flat: bool,
 }
 
-/// Номер тёплой темы «Кофе» в THEMES.
-const WARM_THEME: usize = 6;
+const DARK_FG: [u8; 3] = [244, 246, 250];
+const DARK_DIM: [u8; 3] = [148, 154, 166];
 
-const COOL_FG: [u8; 3] = [250, 250, 252];
-const COOL_DIM: [u8; 3] = [196, 200, 212];
-
-const THEMES: [Theme; 7] = [
-    Theme { name: "Лаванда", accent: [185, 164, 255], glass: [11, 11, 20], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    Theme { name: "Океан", accent: [112, 198, 255], glass: [7, 13, 24], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    Theme { name: "Мята", accent: [118, 232, 182], glass: [7, 17, 15], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    Theme { name: "Закат", accent: [255, 158, 112], glass: [22, 11, 10], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    Theme { name: "Сакура", accent: [255, 152, 204], glass: [21, 9, 17], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    Theme { name: "Графит", accent: [226, 229, 236], glass: [13, 13, 14], fg: COOL_FG, dim: COOL_DIM, flat: false },
-    // тёплый минимализм: кофейный корпус, кремовый текст, тёплый серый, терракотовый акцент, плоские блоки
-    Theme { name: "Кофе", accent: [226, 146, 92], glass: [27, 22, 18], fg: [244, 236, 224], dim: [172, 160, 145], flat: true },
+const THEMES: [Theme; 5] = [
+    Theme { name: "Графит", accent: [232, 236, 244], glass: [14, 15, 18], fg: DARK_FG, dim: DARK_DIM, flat: false },
+    Theme { name: "Индиго", accent: [152, 168, 255], glass: [12, 13, 19], fg: DARK_FG, dim: [146, 152, 168], flat: false },
+    Theme { name: "Нефрит", accent: [118, 210, 176], glass: [11, 16, 15], fg: DARK_FG, dim: [144, 158, 154], flat: false },
+    Theme { name: "Янтарь", accent: [232, 172, 108], glass: [17, 16, 15], fg: [246, 242, 236], dim: [160, 154, 146], flat: false },
+    Theme { name: "OLED", accent: [238, 240, 246], glass: [5, 5, 7], fg: [248, 249, 252], dim: [138, 142, 152], flat: true },
 ];
 
 /// Номер выбранной темы. Цвета читают отовсюду, поэтому он общий.
@@ -102,7 +86,7 @@ fn accent() -> Color32 {
     let a = theme().accent;
     Color32::from_rgb(a[0], a[1], a[2])
 }
-const BG: Color32 = Color32::from_rgb(11, 11, 20);
+const BG: Color32 = Color32::from_rgb(14, 15, 18);
 
 /// Цвет с обычной прозрачностью (без пересчёта в линейное пространство).
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
@@ -440,28 +424,16 @@ enum Tab {
     Control,
     /// «Пульт»: яркость, громкость, «Не беспокоить», батарея, Bluetooth
     Pult,
-    Remind,
-    Qr,
-    Shelf,
-    Ai,
-    Jarvis,
     Weather,
-    Timer,
     Clip,
     Inbox,
-    Notes,
-    Todo,
-    /// карточка только что сделанного снимка экрана (в меню разделов её нет)
+    /// карточка только что сделанного снимка экрана
     Shot,
-    Calendar,
     System,
     Sound,
     /// «Игра»: пинг, джиттер, что мешает играть, сводка игры
     Game,
     Settings,
-    /// «Инструменты»: сетка плиток с живыми подписями вместо россыпи вкладок
-    /// (новые варианты — только в конец: `as u8` служит ключом page_grow)
-    Tools,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -482,9 +454,6 @@ enum Msg {
     CityFailed(u64, String),
     Weather(u64, weather::Now),
     WeatherFailed(u64, String),
-    Ai(Result<String, String>),
-    Jarvis(jarvis::Ev),
-    Heard(ears::Heard),
     /// снимок области пришёл из буфера обмена: ширина, высота, точки
     Shot(usize, usize, Vec<u8>),
     /// снимок сохранён в фоне (PNG 4K кодируется долго — окно не ждёт): точки и путь или ошибка
@@ -505,15 +474,11 @@ enum Action {
     Launch(String),
     Url(String),
     Copy(String),
-    Timer(f64),
-    Ask(String),
-    Quick(Quick),
 }
 
-/// Запоминать ли запрос в «Недавнем»: программы, сайты, ответы и таймеры. Быстрые команды
-/// («заметка …», «дело …», «напомни …») и вопросы к ИИ несут личный текст — их не храним.
+/// Запоминать ли запрос в «Недавнем»: программы, сайты и ответы.
 fn recent_worthy(a: &Action) -> bool {
-    matches!(a, Action::Launch(_) | Action::Url(_) | Action::Copy(_) | Action::Timer(_))
+    matches!(a, Action::Launch(_) | Action::Url(_) | Action::Copy(_))
 }
 
 /// Кладёт запрос в начало «Недавнего»: без повторов (без учёта регистра), не больше пяти, до 60 символов.
@@ -528,508 +493,6 @@ fn push_recent(list: &mut Vec<String>, q: &str) {
     list.truncate(5);
 }
 
-/// Быстрые команды строки поиска: «дело …», «заметка …», «напомни 18:30 …».
-#[derive(Clone, Debug, PartialEq)]
-enum Quick {
-    Todo(String),
-    Note(String),
-    Remind(String, chrono::NaiveDateTime),
-}
-
-/// Разбирает быструю команду. `now` — местное время (передаётся снаружи, чтобы проверять тестами).
-fn parse_quick(q: &str, now: chrono::NaiveDateTime) -> Option<Quick> {
-    let q = q.trim();
-    let low = q.to_lowercase();
-    let after = |prefixes: &[&str]| prefixes.iter().find_map(|p| low.strip_prefix(p).and_then(|_| q.get(p.len()..)).map(|r| r.trim().to_string()));
-    if let Some(t) = after(&["дело ", "todo "]).filter(|t| !t.is_empty()) {
-        return Some(Quick::Todo(t));
-    }
-    if let Some(t) = after(&["заметка ", "note "]).filter(|t| !t.is_empty()) {
-        return Some(Quick::Note(t));
-    }
-    let rest = after(&["напомни мне ", "напомнить ", "напомни "])?;
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    let clock = |w: &str| chrono::NaiveTime::parse_from_str(&w.replace('.', ":"), "%H:%M").ok();
-    let at_clock = |t: chrono::NaiveTime| {
-        let today = now.date().and_time(t);
-        if today <= now { today + chrono::Duration::days(1) } else { today }
-    };
-    let unit = |w: &str| -> Option<i64> {
-        let w = w.to_lowercase();
-        if w.starts_with("мин") || w == "м" {
-            Some(1)
-        } else if w.starts_with('ч') {
-            Some(60)
-        } else {
-            None
-        }
-    };
-    // «завтра» и «послезавтра» сдвигают день; само слово в текст напоминания не попадает
-    let shift = words.iter().position(|w| matches!(w.to_lowercase().as_str(), "завтра" | "послезавтра")).map(|i| (i, if words[i].to_lowercase() == "завтра" { 1 } else { 2 }));
-    let text_of = |skip: std::ops::Range<usize>| words.iter().enumerate().filter(|(i, _)| !skip.contains(i) && shift.is_none_or(|s| s.0 != *i)).map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
-    for i in 0..words.len() {
-        let w = words[i].to_lowercase();
-        // «в 18:30» или «18:30»
-        let (start, t) = if w == "в" && i + 1 < words.len() { (i, clock(words[i + 1]).map(|t| (t, i + 2))) } else { (i, clock(&w).map(|t| (t, i + 1))) };
-        if let Some((t, end)) = t {
-            let text = text_of(start..end);
-            let at = match shift {
-                Some((_, days)) => now.date().and_time(t) + chrono::Duration::days(days),
-                None => at_clock(t),
-            };
-            return (!text.is_empty()).then_some(Quick::Remind(text, at));
-        }
-        // «через 15 мин», «через час», «через 2 часа»
-        if w == "через" && i + 1 < words.len() {
-            let (n, unit_at) = match words[i + 1].replace(',', ".").parse::<f64>() {
-                Ok(n) => (n, i + 2),
-                Err(_) => (1.0, i + 1),
-            };
-            if let Some(mul) = words.get(unit_at).and_then(|u| unit(u)) {
-                let text = text_of(i..unit_at + 1);
-                // nan/inf/огромные числа: не дальше года, иначе Duration и сложение дат падают
-                let mins = n * mul as f64;
-                if !mins.is_finite() || mins.round() < 1.0 || mins > 366.0 * 24.0 * 60.0 {
-                    return None;
-                }
-                let at = now.checked_add_signed(chrono::Duration::minutes(mins.round() as i64))?;
-                return (!text.is_empty()).then(|| Quick::Remind(text, at));
-            }
-        }
-    }
-    None
-}
-
-/// Правило летнего времени.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Dst {
-    No,
-    /// ЕС: с последнего воскресенья марта по последнее воскресенье октября, переход в 01:00 UTC
-    Eu,
-    /// США и Канада: со второго воскресенья марта по первое воскресенье ноября, в 02:00 местного
-    Us,
-    /// юго-восток Австралии: с первого воскресенья октября (02:00) по первое воскресенье апреля (03:00 летнего)
-    Au,
-}
-
-/// Город для мировых часов: как его можно назвать, как показывать, смещение от UTC зимой в минутах.
-struct City {
-    names: &'static [&'static str],
-    show: &'static str,
-    offset: i32,
-    dst: Dst,
-}
-
-const CITIES: &[City] = &[
-    City { names: &["москва", "moscow", "мск"], show: "Москва", offset: 180, dst: Dst::No },
-    City { names: &["санкт-петербург", "петербург", "питер", "spb", "saint petersburg"], show: "Петербург", offset: 180, dst: Dst::No },
-    City { names: &["калининград", "kaliningrad"], show: "Калининград", offset: 120, dst: Dst::No },
-    City { names: &["екатеринбург", "yekaterinburg"], show: "Екатеринбург", offset: 300, dst: Dst::No },
-    City { names: &["новосибирск", "novosibirsk"], show: "Новосибирск", offset: 420, dst: Dst::No },
-    City { names: &["владивосток", "vladivostok"], show: "Владивосток", offset: 600, dst: Dst::No },
-    City { names: &["киев", "київ", "kyiv", "kiev"], show: "Киев", offset: 120, dst: Dst::Eu },
-    City { names: &["минск", "minsk"], show: "Минск", offset: 180, dst: Dst::No },
-    City { names: &["алматы", "almaty"], show: "Алматы", offset: 300, dst: Dst::No },
-    City { names: &["ташкент", "tashkent"], show: "Ташкент", offset: 300, dst: Dst::No },
-    City { names: &["тбилиси", "tbilisi"], show: "Тбилиси", offset: 240, dst: Dst::No },
-    City { names: &["стамбул", "istanbul"], show: "Стамбул", offset: 180, dst: Dst::No },
-    City { names: &["дубай", "dubai"], show: "Дубай", offset: 240, dst: Dst::No },
-    City { names: &["лондон", "london"], show: "Лондон", offset: 0, dst: Dst::Eu },
-    City { names: &["берлин", "berlin", "германия"], show: "Берлин", offset: 60, dst: Dst::Eu },
-    City { names: &["париж", "paris"], show: "Париж", offset: 60, dst: Dst::Eu },
-    City { names: &["варшава", "warsaw"], show: "Варшава", offset: 60, dst: Dst::Eu },
-    City { names: &["дели", "delhi", "индия", "мумбаи"], show: "Дели", offset: 330, dst: Dst::No },
-    City { names: &["пекин", "beijing", "шанхай", "китай"], show: "Пекин", offset: 480, dst: Dst::No },
-    City { names: &["токио", "tokyo", "япония"], show: "Токио", offset: 540, dst: Dst::No },
-    City { names: &["сеул", "seoul"], show: "Сеул", offset: 540, dst: Dst::No },
-    City { names: &["сидней", "sydney", "мельбурн", "melbourne"], show: "Сидней", offset: 600, dst: Dst::Au },
-    City { names: &["нью-йорк", "нью йорк", "new york", "nyc"], show: "Нью-Йорк", offset: -300, dst: Dst::Us },
-    City { names: &["чикаго", "chicago"], show: "Чикаго", offset: -360, dst: Dst::Us },
-    City { names: &["лос-анджелес", "лос анджелес", "los angeles", "la"], show: "Лос-Анджелес", offset: -480, dst: Dst::Us },
-    City { names: &["торонто", "toronto"], show: "Торонто", offset: -300, dst: Dst::Us },
-    City { names: &["utc", "гринвич", "gmt"], show: "UTC", offset: 0, dst: Dst::No },
-];
-
-const MONTHS_GEN: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-const WEEKDAYS: [&str; 7] = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"];
-
-/// «сегодня», «завтра», «через 44 дня», «3 дня назад».
-fn days_phrase(n: i64) -> String {
-    match n {
-        0 => "сегодня".into(),
-        1 => "завтра".into(),
-        -1 => "вчера".into(),
-        n if n > 0 => format!("через {}", count_ru(n as usize, ["день", "дня", "дней"])),
-        n => format!("{} назад", count_ru((-n) as usize, ["день", "дня", "дней"])),
-    }
-}
-
-/// Счёт дней в поиске: «через 45 дней», «через 2 месяца», «до нового года», «до 8 марта», «15.02.2027».
-/// Возвращает дату и строку ответа.
-fn date_query(q: &str, today: chrono::NaiveDate) -> Option<(chrono::NaiveDate, String)> {
-    use chrono::Datelike;
-    let q = q.trim().to_lowercase();
-    let pretty = |d: chrono::NaiveDate| format!("{} {} {}", d.day(), MONTHS_GEN[d.month0() as usize], d.year());
-    let wd = |d: chrono::NaiveDate| WEEKDAYS[d.weekday().num_days_from_monday() as usize];
-    // дата без года: если уже прошла — в следующем году
-    // ищем ближайший год, где такая дата есть и ещё не прошла (29 февраля — до 8 лет вперёд)
-    let ahead = |d: u32, m: u32| -> Option<chrono::NaiveDate> {
-        (today.year()..=today.year() + 8).filter_map(|y| chrono::NaiveDate::from_ymd_opt(y, m, d)).find(|x| *x >= today)
-    };
-    // «ДД.ММ» или «ДД.ММ.ГГГГ» — только если вся строка дата (чтобы не мешать калькулятору: «12.5»)
-    let parse_dot = |s: &str| -> Option<chrono::NaiveDate> {
-        let parts: Vec<&str> = s.split('.').collect();
-        if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_digit())) {
-            return None;
-        }
-        let (d, m) = (parts[0].parse::<u32>().ok()?, parts[1].parse::<u32>().ok()?);
-        if parts[1].len() != 2 && parts.len() == 2 {
-            return None; // «12.5» — это число, а не дата
-        }
-        match parts.get(2) {
-            Some(y) => {
-                let y: i32 = y.parse().ok()?;
-                chrono::NaiveDate::from_ymd_opt(if y < 100 { 2000 + y } else { y }, m, d)
-            }
-            None => ahead(d, m),
-        }
-    };
-    if let Some(rest) = q.strip_prefix("через ") {
-        let words: Vec<&str> = rest.split_whitespace().collect();
-        let (n, unit) = match words.as_slice() {
-            [n, u] => (n.parse::<u32>().ok()?, *u),
-            [u] => (1, *u),
-            _ => return None,
-        };
-        let d = if unit.starts_with("дн") || unit.starts_with("ден") || unit.starts_with("сут") {
-            today.checked_add_days(chrono::Days::new(n as u64))?
-        } else if unit.starts_with("нед") {
-            today.checked_add_days(chrono::Days::new(7 * n as u64))?
-        } else if unit.starts_with("мес") {
-            today.checked_add_months(chrono::Months::new(n))?
-        } else if unit.starts_with("год") || unit.starts_with("лет") {
-            today.checked_add_months(chrono::Months::new(n.checked_mul(12)?))?
-        } else {
-            return None; // «через 15 мин» — не наше
-        };
-        return Some((d, format!("{}, {}", pretty(d), wd(d))));
-    }
-    let (target, label) = if let Some(rest) = q.strip_prefix("до ") {
-        let rest = rest.trim();
-        let d = if rest.starts_with("нового года") || rest == "нг" {
-            chrono::NaiveDate::from_ymd_opt(today.year() + 1, 1, 1)?
-        } else if let Some(d) = parse_dot(rest) {
-            d
-        } else {
-            // «8 марта» или «8 марта 2027»
-            let words: Vec<&str> = rest.split_whitespace().collect();
-            let (day, month) = (words.first()?.parse::<u32>().ok()?, *words.get(1)?);
-            let m = MONTHS_GEN.iter().position(|x| *x == month)? as u32 + 1;
-            match words.get(2).and_then(|y| y.parse::<i32>().ok()) {
-                Some(y) => chrono::NaiveDate::from_ymd_opt(if y < 100 { 2000 + y } else { y }, m, day)?,
-                None => ahead(day, m)?,
-            }
-        };
-        (d, true)
-    } else {
-        (parse_dot(&q)?, false)
-    };
-    let n = (target - today).num_days();
-    let weeks = match (n >= 14, n % 7) {
-        (true, 0) => format!(" ({} нед.)", n / 7),
-        (true, r) => format!(" ({} нед. {r} дн.)", n / 7),
-        _ => String::new(),
-    };
-    Some((target, if label { format!("{}{weeks} · {}, {}", days_phrase(n), pretty(target), wd(target)) } else { format!("{}, {} · {}", pretty(target), wd(target), days_phrase(n)) }))
-}
-
-#[cfg(test)]
-mod date_tests {
-    use super::*;
-    fn d(y: i32, m: u32, day: u32) -> chrono::NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(y, m, day).unwrap()
-    }
-    #[test]
-    fn date_queries() {
-        let today = d(2026, 11, 17);
-        assert_eq!(date_query("через 45 дней", today).unwrap().0, d(2027, 1, 1));
-        assert_eq!(date_query("через 3 недели", today).unwrap().0, d(2026, 12, 8));
-        assert_eq!(date_query("через месяц", d(2026, 1, 31)).unwrap().0, d(2026, 2, 28));
-        assert_eq!(date_query("через 2 года", today).unwrap().0, d(2028, 11, 17));
-        let (ny, t) = date_query("до нового года", today).unwrap();
-        assert_eq!(ny, d(2027, 1, 1));
-        assert!(t.starts_with("через 45 дней (6 нед. 3 дн.)"), "{t}");
-        assert_eq!(date_query("до 31.12", today).unwrap().0, d(2026, 12, 31));
-        assert_eq!(date_query("до 8 марта", today).unwrap().0, d(2027, 3, 8));
-        assert!(date_query("до нового года", d(2026, 12, 31)).unwrap().1.starts_with("завтра"));
-        assert_eq!(date_query("15.02.2027", today).unwrap().0, d(2027, 2, 15));
-        assert!(date_query("15.11.2026", today).unwrap().1.ends_with("2 дня назад"));
-        assert!(date_query("12.5", today).is_none());
-        assert!(date_query("2*3", today).is_none());
-        assert!(date_query("через 15 мин", today).is_none());
-        assert!(date_query("31.02", today).is_none());
-        assert_eq!(date_query("до 29 февраля", today).unwrap().0, d(2028, 2, 29));
-        assert_eq!(date_query("до 8 марта 2027", today).unwrap().0, d(2027, 3, 8));
-        assert!(date_query("через 400000000 лет", today).is_none());
-        assert!(date_query("до 1 января", d(2026, 12, 4)).unwrap().1.contains("(4 нед.)"));
-    }
-
-    #[test]
-    fn strange_input_does_not_panic() {
-        let now = d(2026, 11, 17).and_hms_opt(12, 0, 0).unwrap();
-        for q in ["", " ", "напомни ", "напомни через", "напомни через nan мин чай", "напомни через inf ч чай", "напомни через -5 мин чай",
-            "напомни через 1e300 ч чай", "напомни через 99999999999999999999 мин чай", "дело 🙂", "İnote x", "заметка", "напомни в 25:99 чай"] {
-            let _ = parse_quick(q, now);
-        }
-        assert!(parse_quick("напомни через nan мин чай", now).is_none());
-        assert!(parse_quick("напомни через 1e300 ч чай", now).is_none());
-        assert!(parse_quick("напомни через 15 мин чай", now).is_some());
-        for q in ["", "до ", "через", "до 99999999.12", "до 0.0", "до 31 февраля 2028", "до 29 февраля 2100", "через 4294967295 недель", "🙂.🙂", "до 8 марта 99999999999"] {
-            let _ = date_query(q, d(2026, 11, 17));
-        }
-        assert_eq!(parse_due("Поздравить до 29.02", d(2026, 11, 17)).1, Some(d(2028, 2, 29)));
-        assert_eq!(parse_due("Сдать до 31.01", d(2026, 1, 31)).1, Some(d(2026, 1, 31)));
-    }
-
-    #[test]
-    fn dst_night_times_resolve() {
-        // в Германии 29.03.2026 02:30 нет, 25.10.2026 02:30 есть дважды — оба должны давать метку
-        assert!(local_ts(d(2026, 3, 29).and_hms_opt(2, 30, 0).unwrap()).is_some());
-        let a = local_ts(d(2026, 10, 25).and_hms_opt(2, 30, 0).unwrap()).unwrap();
-        assert!(a < local_ts(d(2026, 10, 25).and_hms_opt(3, 30, 0).unwrap()).unwrap());
-    }
-}
-
-/// Сколько городов помещается в ряд под календарём.
-const WORLD_MAX: usize = 3;
-
-/// Чистит список мировых часов: только известные города, в каноническом написании, без повторов, не больше WORLD_MAX.
-fn sanitize_world(list: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for c in list.iter().filter_map(|n| find_city(n)) {
-        if out.len() >= WORLD_MAX {
-            break;
-        }
-        if !out.iter().any(|w| w == c.show) {
-            out.push(c.show.to_string());
-        }
-    }
-    out
-}
-
-fn find_city(q: &str) -> Option<&'static City> {
-    let q = q.trim().to_lowercase().replace('ё', "е");
-    if q.is_empty() {
-        return None;
-    }
-    CITIES.iter().find(|c| c.names.iter().any(|n| *n == q) || c.show.to_lowercase() == q)
-}
-
-fn nth_sunday(y: i32, m: u32, n: u32) -> chrono::NaiveDate {
-    use chrono::Datelike;
-    let first = chrono::NaiveDate::from_ymd_opt(y, m, 1).unwrap();
-    let shift = (7 - first.weekday().num_days_from_sunday()) % 7;
-    first + chrono::Duration::days((shift + 7 * (n - 1)) as i64)
-}
-
-fn last_sunday(y: i32, m: u32) -> chrono::NaiveDate {
-    use chrono::Datelike;
-    let next = if m == 12 { chrono::NaiveDate::from_ymd_opt(y + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(y, m + 1, 1) }.unwrap();
-    let last = next - chrono::Duration::days(1);
-    last - chrono::Duration::days(last.weekday().num_days_from_sunday() as i64)
-}
-
-/// Смещение города от UTC в минутах в данный момент — с учётом летнего времени.
-fn city_offset(c: &City, utc: chrono::NaiveDateTime) -> i32 {
-    use chrono::Datelike;
-    let y = utc.year();
-    let summer = match c.dst {
-        Dst::No => false,
-        Dst::Eu => {
-            let start = last_sunday(y, 3).and_hms_opt(1, 0, 0).unwrap();
-            let end = last_sunday(y, 10).and_hms_opt(1, 0, 0).unwrap();
-            utc >= start && utc < end
-        }
-        Dst::Us => {
-            // 02:00 местного зимнего = 02:00 − смещение в UTC; конец — 02:00 местного летнего
-            let start = nth_sunday(y, 3, 2).and_hms_opt(2, 0, 0).unwrap() - chrono::Duration::minutes(c.offset as i64);
-            let end = nth_sunday(y, 11, 1).and_hms_opt(2, 0, 0).unwrap() - chrono::Duration::minutes(c.offset as i64 + 60);
-            utc >= start && utc < end
-        }
-        Dst::Au => {
-            // южное полушарие: лето захватывает Новый год
-            let start = nth_sunday(y, 10, 1).and_hms_opt(2, 0, 0).unwrap() - chrono::Duration::minutes(c.offset as i64);
-            let end = nth_sunday(y, 4, 1).and_hms_opt(3, 0, 0).unwrap() - chrono::Duration::minutes(c.offset as i64 + 60);
-            utc >= start || utc < end
-        }
-    };
-    c.offset + if summer { 60 } else { 0 }
-}
-
-/// Подпись разницы: «+3 ч», «−8 ч», «+2:30», «так же»; и «завтра» / «вчера», если там другой день.
-fn world_label(here: chrono::NaiveDateTime, there: chrono::NaiveDateTime) -> String {
-    // времена берутся из разных часов и расходятся на доли секунды — округляем до ближайшей минуты
-    let diff = ((there - here).num_milliseconds() as f64 / 60_000.0).round() as i64;
-    let sign = if diff < 0 { "−" } else { "+" };
-    let a = diff.abs();
-    let mut s = match (a / 60, a % 60) {
-        (0, 0) => "так же".to_string(),
-        (h, 0) => format!("{sign}{h} ч"),
-        (h, m) => format!("{sign}{h}:{m:02}"),
-    };
-    match there.date().signed_duration_since(here.date()).num_days() {
-        1 => s.push_str(" · завтра"),
-        -1 => s.push_str(" · вчера"),
-        _ => {}
-    }
-    s
-}
-
-#[cfg(test)]
-mod world_tests {
-    use super::*;
-    #[test]
-    fn sanitize_world_list() {
-        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(sanitize_world(&[]).is_empty());
-        assert!(sanitize_world(&v(&["атлантида"])).is_empty());
-        let ny = find_city("нью йорк").unwrap().show;
-        let tk = find_city("токио").unwrap().show;
-        let ld = find_city("лондон").unwrap().show;
-        let br = find_city("berlin").unwrap().show;
-        assert_eq!(sanitize_world(&v(&["атлантида", "нью йорк", "Токио"])), v(&[ny, tk]));
-        assert_eq!(sanitize_world(&v(&["токио", "ТОКИО", tk])), v(&[tk]));
-        assert_eq!(sanitize_world(&v(&["токио", "лондон", "x", "berlin", "нью йорк"])).len(), WORLD_MAX);
-        assert_eq!(sanitize_world(&v(&["токио", "лондон", "berlin", "нью йорк"])), v(&[tk, ld, br]));
-    }
-    fn t(y: i32, m: u32, d: u32, h: u32, mi: u32) -> chrono::NaiveDateTime {
-        chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, mi, 0).unwrap()
-    }
-    #[test]
-    fn world_clock() {
-        assert_eq!(nth_sunday(2026, 3, 2), chrono::NaiveDate::from_ymd_opt(2026, 3, 8).unwrap());
-        assert_eq!(last_sunday(2026, 10), chrono::NaiveDate::from_ymd_opt(2026, 10, 25).unwrap());
-        let ny = find_city("Нью Йорк").unwrap();
-        assert_eq!(city_offset(ny, t(2026, 3, 7, 12, 0)), -300);
-        assert_eq!(city_offset(ny, t(2026, 3, 9, 12, 0)), -240);
-        let berlin = find_city("BERLIN").unwrap();
-        assert_eq!(city_offset(berlin, t(2026, 10, 25, 0, 30)), 120);
-        assert_eq!(city_offset(berlin, t(2026, 10, 25, 1, 30)), 60);
-        assert_eq!(city_offset(find_city("токио").unwrap(), t(2026, 7, 1, 0, 0)), 540);
-        let syd = find_city("сидней").unwrap();
-        assert_eq!(city_offset(syd, t(2026, 11, 17, 0, 0)), 660); // ноябрь — у них лето
-        assert_eq!(city_offset(syd, t(2026, 7, 1, 0, 0)), 600); // июль — зима
-        assert_eq!(city_offset(syd, t(2026, 1, 10, 0, 0)), 660);
-        assert!(find_city("атлантида").is_none());
-        let msk = t(2026, 11, 17, 23, 0);
-        assert_eq!(world_label(msk, msk + chrono::Duration::minutes(150)), "+2:30 · завтра");
-        assert_eq!(world_label(msk, msk - chrono::Duration::hours(8)), "−8 ч");
-        assert_eq!(world_label(msk, msk), "так же");
-        // расхождение в доли секунды не превращает «+8 ч» в «+7:59»
-        assert_eq!(world_label(msk - chrono::Duration::hours(10), msk - chrono::Duration::hours(2) - chrono::Duration::milliseconds(300)), "+8 ч");
-        assert_eq!(world_label(t(2026, 11, 17, 2, 0), t(2026, 11, 16, 18, 0)), "−8 ч · вчера");
-    }
-}
-
-/// Прибавляет минуты фокуса к дню; лог отсортирован по дате и хранит 60 последних дней.
-fn add_focus(log: &mut Vec<(String, u32)>, day: chrono::NaiveDate, min: u32) {
-    let key = day.format("%Y-%m-%d").to_string();
-    match log.iter_mut().find(|e| e.0 == key) {
-        Some(e) => e.1 += min,
-        None => log.push((key, min)),
-    }
-    log.sort_by(|a, b| a.0.cmp(&b.0));
-    let extra = log.len().saturating_sub(60);
-    log.drain(..extra);
-}
-
-fn focus_on(log: &[(String, u32)], day: chrono::NaiveDate) -> u32 {
-    let key = day.format("%Y-%m-%d").to_string();
-    log.iter().find(|e| e.0 == key).map_or(0, |e| e.1)
-}
-
-/// Минуты за последние 7 дней, сегодня — последним.
-fn week_minutes(log: &[(String, u32)], today: chrono::NaiveDate) -> [u32; 7] {
-    std::array::from_fn(|i| focus_on(log, today - chrono::Duration::days(6 - i as i64)))
-}
-
-/// Сколько дней подряд был фокус. Если сегодня ещё не занимались — считаем со вчера, чтобы утром серия не обнулялась.
-fn focus_streak(log: &[(String, u32)], today: chrono::NaiveDate) -> u32 {
-    let mut day = if focus_on(log, today) > 0 { today } else { today - chrono::Duration::days(1) };
-    let mut n = 0;
-    while focus_on(log, day) > 0 {
-        n += 1;
-        day -= chrono::Duration::days(1);
-    }
-    n
-}
-
-/// «45 мин», «1 ч», «1 ч 15 мин».
-fn fmt_minutes(m: u32) -> String {
-    match (m / 60, m % 60) {
-        (0, r) => format!("{r} мин"),
-        (h, 0) => format!("{h} ч"),
-        (h, r) => format!("{h} ч {r} мин"),
-    }
-}
-
-#[cfg(test)]
-mod focus_tests {
-    use super::*;
-    fn d(y: i32, m: u32, day: u32) -> chrono::NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(y, m, day).unwrap()
-    }
-    #[test]
-    fn focus_stats() {
-        let mut log = Vec::new();
-        assert_eq!(focus_streak(&log, d(2026, 1, 2)), 0);
-        add_focus(&mut log, d(2025, 12, 31), 25);
-        add_focus(&mut log, d(2026, 1, 1), 25);
-        add_focus(&mut log, d(2026, 1, 1), 50);
-        assert_eq!(focus_on(&log, d(2026, 1, 1)), 75);
-        // через Новый год, сегодня ещё 0 — серия со вчера
-        assert_eq!(focus_streak(&log, d(2026, 1, 2)), 2);
-        add_focus(&mut log, d(2026, 1, 2), 10);
-        assert_eq!(focus_streak(&log, d(2026, 1, 2)), 3);
-        // разрыв
-        assert_eq!(focus_streak(&log, d(2026, 1, 4)), 0);
-        assert_eq!(week_minutes(&log, d(2026, 1, 2)), [0, 0, 0, 0, 25, 75, 10]);
-        for k in 0..80 {
-            add_focus(&mut log, d(2026, 3, 1) + chrono::Duration::days(k), 5);
-        }
-        assert_eq!(log.len(), 60);
-        assert_eq!(fmt_minutes(45), "45 мин");
-        assert_eq!(fmt_minutes(60), "1 ч");
-        assert_eq!(fmt_minutes(75), "1 ч 15 мин");
-    }
-}
-
-#[cfg(test)]
-mod quick_tests {
-    use super::*;
-    fn at(h: u32, m: u32) -> chrono::NaiveDateTime {
-        chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap().and_hms_opt(h, m, 0).unwrap()
-    }
-    #[test]
-    fn quick_commands() {
-        let now = at(15, 0);
-        assert_eq!(parse_quick("дело купить хлеб", now), Some(Quick::Todo("купить хлеб".into())));
-        assert_eq!(parse_quick("Заметка Идея: тёмная тема", now), Some(Quick::Note("Идея: тёмная тема".into())));
-        assert_eq!(parse_quick("напомни 18:30 позвонить маме", now), Some(Quick::Remind("позвонить маме".into(), at(18, 30))));
-        assert_eq!(parse_quick("напомни позвонить маме в 18:30", now), Some(Quick::Remind("позвонить маме".into(), at(18, 30))));
-        assert_eq!(parse_quick("напомни через 15 мин чай", now), Some(Quick::Remind("чай".into(), at(15, 15))));
-        assert_eq!(parse_quick("напомни через час выйти", now), Some(Quick::Remind("выйти".into(), at(16, 0))));
-        assert_eq!(parse_quick("напомни выключить духовку через 2 часа", now), Some(Quick::Remind("выключить духовку".into(), at(17, 0))));
-        // время уже прошло — завтра
-        assert_eq!(parse_quick("напомни 9:00 зарядка", now), Some(Quick::Remind("зарядка".into(), at(9, 0) + chrono::Duration::days(1))));
-        // «завтра» сдвигает день, даже если время сегодня ещё не прошло, и в текст не попадает
-        assert_eq!(parse_quick("напомни завтра в 18:30 позвонить", now), Some(Quick::Remind("позвонить".into(), at(18, 30) + chrono::Duration::days(1))));
-        assert_eq!(parse_quick("напомни послезавтра 9:00 врач", now), Some(Quick::Remind("врач".into(), at(9, 0) + chrono::Duration::days(2))));
-        assert_eq!(parse_quick("напомни 18:30", now), None);
-        assert_eq!(parse_quick("дело", now), None);
-        assert_eq!(parse_quick("делать нечего", now), None);
-    }
-}
 
 struct Item {
     title: String,
@@ -1050,6 +513,73 @@ enum Seg {
     InUse(bool),
 }
 
+const NET_ALARM: Duration = Duration::from_secs(10);
+
+fn rain_soon(hours: &[weather::Hour], now_hour: u32) -> Option<(u8, bool)> {
+    let near: Vec<&weather::Hour> = hours.iter().take(3).filter(|h| h.hour == now_hour % 24 || h.hour == (now_hour + 1) % 24).collect();
+    let top = near.iter().max_by(|a, b| a.rain.total_cmp(&b.rain))?;
+    (top.rain >= 50.0).then(|| (top.rain.round().min(100.0) as u8, matches!(top.code, 71..=77 | 85 | 86)))
+}
+
+fn fmt_gone(s: u64) -> String {
+    if s < 60 {
+        format!("{s} с")
+    } else if s < 3600 {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{} ч {:02} м", s / 3600, s % 3600 / 60)
+    }
+}
+
+struct Probe<T> {
+    rx: Option<std::sync::mpsc::Receiver<T>>,
+    at: Option<Instant>,
+}
+
+impl<T: Send + 'static> Probe<T> {
+    fn new() -> Self {
+        Probe { rx: None, at: None }
+    }
+
+    fn kick(&mut self, every: Duration, ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) {
+        if self.rx.is_some() || self.at.is_some_and(|t| t.elapsed() < every) {
+            return;
+        }
+        self.at = Some(Instant::now());
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }.is_ok();
+            let v = f();
+            if com {
+                unsafe { windows::Win32::System::Com::CoUninitialize() };
+            }
+            let _ = tx.send(v);
+            ctx.request_repaint();
+        });
+    }
+
+    fn take(&mut self) -> Option<T> {
+        match self.rx.as_ref()?.try_recv() {
+            Ok(v) => {
+                self.rx = None;
+                Some(v)
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.rx = None;
+                None
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.rx = None;
+        self.at = Some(Instant::now());
+    }
+}
+
 struct App {
     mode: Mode,
     tab: Tab,
@@ -1065,8 +595,6 @@ struct App {
     blink_until: Instant,
 
     note: Option<(String, Instant)>,
-    timer_end: Option<Instant>,
-    timer_custom: String,
 
     media: Arc<Mutex<media::State>>,
     media_tx: mpsc::Sender<media::Cmd>,
@@ -1086,21 +614,9 @@ struct App {
     city_edit: String,
     autostart: bool,
 
-    notes: Vec<String>,
-    /// какая заметка открыта и что ищут в списке
-    note_sel: usize,
-    note_query: String,
-    notes_dirty: Option<Instant>,
-    /// подряд неудачных записей заметок — для паузы перед повтором
-    notes_fails: u32,
-
     clipboard: Option<arboard::Clipboard>,
     clips: Vec<String>,
     clip_query: String,
-    /// курсы валют для конвертера в строке поиска
-    rates: convert::Rates,
-    rates_shown: bool,
-    palette_demo: bool,
     shot_card: Option<ShotCard>,
     /// рамки разметки на снимке (в его координатах) и начало протягивания по миниатюре
     shot_marks: Vec<[u32; 4]>,
@@ -1156,11 +672,6 @@ struct App {
     level: f32,
     last_cx: f32,
     pill_rect: Rect,
-    timer_total: f32,
-    /// таймер на паузе: сколько оставалось (timer_end при этом пуст)
-    timer_paused: Option<Duration>,
-    /// отметка часов сна при старте/продолжении таймера
-    timer_clock: Option<sys::SleepClock>,
     // удобства Windows
     ctl_at: Instant,
     vol: Option<(f32, bool)>,
@@ -1192,8 +703,6 @@ struct App {
     game_quiet: bool,
     /// какую страницу открыть щелчком по висящей плашке (сводка игры → «Игра»)
     toast_tab: Option<Tab>,
-    /// напоминания, сработавшие во время игры: покажем после неё
-    held_reminder: Option<String>,
     last_fg: isize,
     album: Option<[u8; 3]>,
     live: live::Live,
@@ -1205,9 +714,6 @@ struct App {
     inbox_unread: usize,
     /// последние картинки из буфера обмена (только в памяти)
     clip_imgs: Vec<ClipImg>,
-    /// строка ввода нового города для мировых часов (None — показываем кнопку)
-    world_edit: Option<String>,
-    world_focus: bool,
     /// город уже перепроверен на совпадение с часовым поясом
     city_rechecked: bool,
     /// запущен из %LOCALAPPDATA%\Programs\Ostrovok
@@ -1257,24 +763,9 @@ struct App {
     /// что выбрано для отложенного действия: "lock" или "sleep"
     power_pick: &'static str,
     was_foreground: bool,
-    qr_text: String,
-    /// последний закодированный QR, чтобы не кодировать каждый кадр
-    qr_cache: Option<QrCache>,
     /// палитра была открыта в прошлом кадре (чистка значков при закрытии)
     palette_was_open: bool,
-    /// страница QR была открыта в прошлом кадре
-    qr_was_open: bool,
-    /// QR для Wi-Fi: режим, сеть, пароль (только в памяти, пока открыта страница), показать ли пароль, с паролем ли сеть
-    qr_wifi: bool,
-    wifi_ssid: String,
-    wifi_pass: String,
-    wifi_show: bool,
-    wifi_secure: bool,
     pick_at: Option<Instant>,
-    remind_text: String,
-    remind_time: String,
-    /// повтор для нового напоминания (см. repeat_name)
-    remind_repeat: u8,
     lyrics: Vec<(f64, String)>,
     lyrics_key: String,
     /// системное размытие фона включено (None — ещё не пробовали)
@@ -1319,8 +810,6 @@ struct App {
     in_use_probe: Probe<(Vec<String>, Vec<String>)>,
     bin_probe: Probe<(i64, i64)>,
     mixer_probe: Probe<Vec<sys::AppVol>>,
-    /// только что удалённая заметка: текст, место, когда — её можно вернуть NOTE_UNDO
-    note_trash: Option<(String, usize, Instant)>,
     /// подсказки для строк буфера (см. cached_hint)
     hint_cache: std::collections::HashMap<String, Option<Hint>>,
     /// окно ставим сами через SetWindowPos — тогда рисуем от запрошенного места, а не от устаревшего inner_rect
@@ -1356,59 +845,12 @@ struct App {
     /// масштаб, при котором ставили окно
     win_ppp: f32,
 
-    // встроенный чат ИИ: веб-окно внутри панели
-    web: Option<wry::WebView>,
-    web_ctx: Option<Box<wry::WebContext>>,
-    web_slot: Option<Rect>,
-    web_rect: Option<Rect>,
-    web_nav: Option<String>,
-    web_visible: bool,
-    web_error: Option<String>,
     tab_seen: Tab,
     tab_at: Instant,
     tab_dir: f32,
     mode_seen: Mode,
     mode_at: Instant,
 
-    ai_chat: Vec<(bool, String)>,
-    ai_input: String,
-    ai_busy: bool,
-    jarvis: jarvis::Jarvis,
-    /// лента страницы: 0 — я, 1 — Джарвис, 2 — действие, 3 — ошибка
-    jv_log: Vec<(u8, String)>,
-    jv_msgs: Vec<serde_json::Value>,
-    jv_input: String,
-    jv_busy: bool,
-    jv_status: String,
-    jv_stats: String,
-    jv_confirm: Option<(String, mpsc::Sender<bool>)>,
-    ears: ears::Ears,
-    setup: setup::Setup,
-    /// страница Джарвиса: 0 — разговор, 1 — настройки
-    jv_view: u8,
-    /// какую модель ставить при первой установке
-    jv_pick: &'static str,
-    voice: voice::Voice,
-    /// 0 — микрофон выключен, 1 — слушает, 2 — распознаёт
-    jv_listen: u8,
-    jv_level: f32,
-    /// сколько секунд заняло последнее распознавание речи
-    jv_heard: f32,
-    jv_engine: &'static str,
-    /// до этого момента следующая фраза считается просьбой и без имени (после «Джарвис» и паузы)
-    jv_attn: Option<Instant>,
-    key_edit: String,
-
-    sw_start: Option<Instant>,
-    sw_acc: Duration,
-    cal_shift: i32,
-    /// кэш календаря: ключ и (номер напоминания, срок) в окне месяца
-    cal_occ: Option<(u64, Vec<(usize, i64)>)>,
-    /// кэш ленты дня: ключ и отметки (доля суток, текст)
-    marks_occ: Option<(u64, Vec<(f32, String)>)>,
-    /// выбранный в календаре день (None — сегодня) и поля нового дела на него
-    cal_sel: Option<chrono::NaiveDate>,
-    cal_text: String,
     meter: sys::CpuMeter,
     stats: sys::Stats,
     stats_at: Instant,
@@ -1441,15 +883,6 @@ struct App {
     clear_saved: u8,
     /// первое знакомство: номер следующей подсказки и когда её показать
     intro: Option<(usize, Instant)>,
-    todo_edit: String,
-    /// режим «Фокус»: идёт ли перерыв и сколько кругов работы пройдено
-    focus: Option<(bool, u32)>,
-    /// размеры файлов на полке: None — файла нет, u64::MAX — папка
-    shelf_meta: std::collections::HashMap<String, Option<u64>>,
-    /// миниатюры картинок на полке: None — читается или не получилось (тогда остаётся значок)
-    shelf_thumbs: std::collections::HashMap<String, Option<egui::TextureHandle>>,
-    /// готовые картинки из фонового потока
-    shelf_thumb_q: Arc<Mutex<Vec<(String, Option<(usize, usize, Vec<u8>)>)>>>,
     mem_hot: u8,
     mem_alert_at: Option<Instant>,
     kill_arm: Option<(String, Instant)>,
@@ -1501,14 +934,13 @@ impl App {
             store::log_err("автозапуск восстановлен: записи не было или она вела на другой файл");
         }
         let spot0 = if test_mode() { None } else { restore_spot(&cfg.spots) };
-        cfg.world = sanitize_world(&cfg.world);
-        // разовый переход на тёплую тему «Кофе» у тех, кто не менял тему по умолчанию (0 — «Лаванда»);
-        // дальше выбор за человеком — отметка warm_offered больше не даст переключить
-        if !test_mode() && !cfg.warm_offered {
-            if cfg.theme == 0 {
-                cfg.theme = WARM_THEME as u8;
+        // разовый переход на тему «Графит» (0) и адекватную плотность стекла при обновлении с 0.2.x
+        if !test_mode() && !cfg.graphite_v3 {
+            cfg.theme = 0;
+            if cfg.clear == 0 || cfg.clear > 92 {
+                cfg.clear = 86;
             }
-            cfg.warm_offered = true;
+            cfg.graphite_v3 = true;
             cfg.save();
         }
         THEME.store((cfg.theme as usize).min(THEMES.len() - 1), Ordering::Relaxed);
@@ -1536,8 +968,6 @@ impl App {
             next_blink: now + Duration::from_secs(3),
             blink_until: now,
             note: None,
-            timer_end: None,
-            timer_custom: "15".into(),
             media,
             media_tx,
             media_now: None,
@@ -1550,25 +980,11 @@ impl App {
             weather_gen: 0,
             city_req: 0,
             city_edit: cfg.city.clone(),
-            jarvis: jarvis::Jarvis::new(jarvis_ui::default_dir(&cfg)),
-            ears: ears::Ears::new(jarvis_ui::default_dir(&cfg)),
-            setup: setup::Setup::new(jarvis_ui::default_dir(&cfg)),
-            jv_view: 0,
-            jv_pick: "large",
-            voice: voice::Voice::new(jarvis_ui::default_dir(&cfg)),
             cfg,
             autostart: store::autostart_enabled(),
-            notes: store::load_notes(),
-            note_sel: 0,
-            note_query: String::new(),
-            notes_dirty: None,
-            notes_fails: 0,
             clipboard: arboard::Clipboard::new().ok(),
             clips: Vec::new(),
             clip_query: String::new(),
-            rates: Default::default(),
-            rates_shown: false,
-            palette_demo: false,
             shot_card: None,
             shot_marks: Vec::new(),
             shot_drag: None,
@@ -1610,9 +1026,6 @@ impl App {
             level: 0.35,
             last_cx: 0.0,
             pill_rect: Rect::NOTHING,
-            timer_total: 60.0,
-            timer_paused: None,
-            timer_clock: None,
             ctl_at: now,
             mixer: Vec::new(),
             mix_push: (None, None),
@@ -1634,7 +1047,6 @@ impl App {
             game: Default::default(),
             game_quiet: false,
             toast_tab: None,
-            held_reminder: None,
             last_fg: 0,
             album: None,
             live,
@@ -1642,8 +1054,6 @@ impl App {
             inbox_filter: None,
             inbox_unread: 0,
             clip_imgs: Vec::new(),
-            world_edit: None,
-            world_focus: false,
             city_rechecked: false,
             is_installed: install::installed(),
             call_since: None,
@@ -1682,19 +1092,8 @@ impl App {
             power_timer: None,
             power_pick: "sleep",
             was_foreground: false,
-            qr_text: String::new(),
-            qr_cache: None,
             palette_was_open: false,
-            qr_was_open: false,
-            qr_wifi: false,
-            wifi_ssid: String::new(),
-            wifi_pass: String::new(),
-            wifi_show: false,
-            wifi_secure: true,
             pick_at: None,
-            remind_text: String::new(),
-            remind_time: String::new(),
-            remind_repeat: 0,
             lyrics: Vec::new(),
             lyrics_key: String::new(),
             acrylic: None,
@@ -1702,7 +1101,6 @@ impl App {
             win_span: None,
             win_busy_at: Instant::now(),
             hint_cache: Default::default(),
-            note_trash: None,
             freebies: Vec::new(),
             free_probe: Probe::new(),
             free_ok: false,
@@ -1745,41 +1143,11 @@ impl App {
             vu_heard: None,
             eq_demo: test_mode() && std::env::var_os("OSTROVOK_EQ_DEMO").is_some(),
             win_ppp: 0.0,
-            web: None,
-            web_ctx: None,
-            web_slot: None,
-            web_rect: None,
-            web_nav: None,
-            web_visible: false,
-            web_error: None,
             tab_seen: Tab::Home,
             tab_at: now,
             tab_dir: 1.0,
             mode_seen: Mode::Pill,
             mode_at: now,
-            ai_chat: Vec::new(),
-            ai_input: String::new(),
-            ai_busy: false,
-            jv_log: Vec::new(),
-            jv_msgs: Vec::new(),
-            jv_input: String::new(),
-            jv_busy: false,
-            jv_status: String::new(),
-            jv_stats: String::new(),
-            jv_confirm: None,
-            jv_listen: 0,
-            jv_level: 0.0,
-            jv_heard: 0.0,
-            jv_engine: "",
-            jv_attn: None,
-            key_edit: String::new(),
-            sw_start: None,
-            sw_acc: Duration::ZERO,
-            cal_shift: 0,
-            cal_occ: None,
-            marks_occ: None,
-            cal_sel: None,
-            cal_text: String::new(),
             meter: sys::CpuMeter::default(),
             stats: sys::Stats::default(),
             stats_at: now,
@@ -1804,11 +1172,6 @@ impl App {
             watch_seen: None,
             clear_saved: 0,
             intro: (test_mode() && std::env::var_os("OSTROVOK_INTRO").is_some()).then_some((0, now)),
-            todo_edit: String::new(),
-            focus: None,
-            shelf_meta: Default::default(),
-            shelf_thumbs: Default::default(),
-            shelf_thumb_q: Default::default(),
             mem_hot: 0,
             mem_alert_at: None,
             kill_arm: None,
@@ -1842,46 +1205,9 @@ impl App {
                 }
             }
         }
-        // для снимков идущего таймера: OSTROVOK_TIMER=25 — таймер на 25 минут, прошло чуть больше трети
-        if let Some(m) = std::env::var("OSTROVOK_TIMER").ok().and_then(|v| v.parse::<f64>().ok()).filter(|m| test_mode() && timer_minutes_ok(*m)) {
-            app.start_timer(m);
-            app.timer_end = Some(Instant::now() + Duration::from_secs_f64(m * 60.0 * 0.62));
-            app.note = None;
-        }
-        // для снимков отсчёта в пилюле: OSTROVOK_SOON=7 — напоминание через 7 минут
-        if let Some(m) = std::env::var("OSTROVOK_SOON").ok().and_then(|v| v.parse::<i64>().ok()).filter(|_| test_mode()) {
-            app.cfg.reminders.push(store::Reminder { text: "Позвонить".into(), at: chrono::Local::now().timestamp() + m * 60 - 5, repeat: 0 });
-        }
-        // для снимков недели фокуса: OSTROVOK_FOCUS=30,55,0,80,25,110,50 — минуты за 7 дней, сегодня последним
-        if let Some(list) = std::env::var("OSTROVOK_FOCUS").ok().filter(|_| test_mode()) {
-            let today = chrono::Local::now().date_naive();
-            for (i, m) in list.split(',').filter_map(|v| v.trim().parse::<u32>().ok()).take(7).enumerate() {
-                if m > 0 {
-                    add_focus(&mut app.cfg.focus_log, today - chrono::Duration::days(6 - i as i64), m);
-                }
-            }
-        }
-        // для снимков мировых часов: OSTROVOK_WORLD=Лондон,Токио,Нью-Йорк
-        if let Some(list) = std::env::var("OSTROVOK_WORLD").ok().filter(|_| test_mode()) {
-            let mut world: Vec<String> = Vec::new();
-            for c in list.split(',').filter_map(find_city) {
-                if !world.iter().any(|w| w == c.show) && world.len() < WORLD_MAX {
-                    world.push(c.show.to_string());
-                }
-            }
-            app.cfg.world = world;
-        }
         // для снимков точки «занято»: OSTROVOK_INUSE=mic | cam
         if let Some(v) = std::env::var("OSTROVOK_INUSE").ok().filter(|_| test_mode()) {
             app.in_use = if v == "cam" { (vec!["Discord".into()], vec!["Chrome".into()]) } else { (vec!["Discord".into()], Vec::new()) };
-        }
-        // для снимков раздач: OSTROVOK_FREE=1 — образец из Steam и Epic
-        if test_mode() && std::env::var_os("OSTROVOK_FREE").is_some() {
-            let ends = Some(chrono::Utc::now() + chrono::Duration::hours(50));
-            app.freebies = vec![
-                free::Game { store: free::Store::Steam, id: "steam:1222140".into(), title: "Detroit: Become Human".into(), url: "https://store.steampowered.com/app/1222140".into(), appid: Some(1222140), ends: None },
-                free::Game { store: free::Store::Epic, id: "epic:demo".into(), title: "Mark of the Deep".into(), url: "https://store.epicgames.com/ru/p/mark-of-the-deep-f7dc08".into(), appid: None, ends },
-            ];
         }
         // для снимков пилюли со значком непрочитанных: OSTROVOK_UNREAD=3
         if let Some(n) = std::env::var("OSTROVOK_UNREAD").ok().and_then(|v| v.parse::<usize>().ok()).filter(|_| test_mode()) {
@@ -1889,86 +1215,9 @@ impl App {
                 app.push_inbox(live::Notice { app: "Telegram".into(), title: "Мирон".into(), body: "привет".into() }, [0x2A, 0xAB, 0xEE]);
             }
         }
-        // для снимков QR для Wi‑Fi: OSTROVOK_WIFIQR=1 — выдуманная сеть HomeNet / example123
-        if test_mode() && std::env::var_os("OSTROVOK_WIFIQR").is_some() {
-            app.qr_wifi = true;
-            app.wifi_ssid = "HomeNet".into();
-            app.wifi_pass = "example123".into();
-        }
-        // для снимков настраиваемого ряда действий: OSTROVOK_HIDEACT=ocr,cleantext
-        if let Some(v) = std::env::var("OSTROVOK_HIDEACT").ok().filter(|_| test_mode()) {
-            app.cfg.hidden_actions = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        }
-        // для снимков таймера на паузе: OSTROVOK_TIMERPAUSE=25 — таймер на 25 минут, на паузе на трети пути
-        if let Some(m) = std::env::var("OSTROVOK_TIMERPAUSE").ok().and_then(|v| v.parse::<f64>().ok()).filter(|m| test_mode() && *m > 0.0 && *m <= 1440.0) {
-            app.timer_total = (m * 60.0) as f32;
-            app.timer_end = None;
-            app.timer_paused = Some(Duration::from_secs_f64(m * 60.0 * 0.62));
-        }
-        // для снимков повторяющихся напоминаний: OSTROVOK_REPEAT=1 — три повтора и одно разовое
-        if test_mode() && std::env::var_os("OSTROVOK_REPEAT").is_some() {
-            let now = chrono::Local::now().timestamp();
-            for (text, mins, repeat) in [("Сделать перерыв для глаз", 40, 1u8), ("Стендап команды", 300, 2), ("Резервная копия проекта", 1500, 3), ("Забрать посылку", 90, 0)] {
-                app.cfg.reminders.push(store::Reminder { text: text.into(), at: now + mins * 60, repeat });
-            }
-            app.cfg.reminders.sort_by_key(|r| r.at);
-            app.remind_repeat = 2;
-        }
-        // для снимков праздников в календаре: OSTROVOK_CALDAY=11-04 — открыть этот день (ближайший впереди)
-        if let Some(v) = std::env::var("OSTROVOK_CALDAY").ok().filter(|_| test_mode()) {
-            use chrono::Datelike;
-            let today = chrono::Local::now().date_naive();
-            if let Some((m, d)) = v.split_once('-').and_then(|(m, d)| Some((m.parse::<u32>().ok()?, d.parse::<u32>().ok()?))) {
-                let pick = chrono::NaiveDate::from_ymd_opt(today.year(), m, d).map(|x| if x < today { chrono::NaiveDate::from_ymd_opt(today.year() + 1, m, d).unwrap_or(x) } else { x });
-                if let Some(x) = pick {
-                    app.cal_sel = Some(x);
-                    app.cal_shift = (x.year() * 12 + x.month0() as i32) - (today.year() * 12 + today.month0() as i32);
-                }
-            }
-        }
-        // для снимков отложенного сна на «Управлении»: OSTROVOK_POWERTIMER=30 (в тестовом режиме по истечении ничего не делает)
-        if let Some(m) = std::env::var("OSTROVOK_POWERTIMER").ok().and_then(|v| v.parse::<u64>().ok()).filter(|_| test_mode()) {
-            app.power_timer = Some(("sleep", Instant::now() + Duration::from_secs(power_demo_secs(m)), false));
-        }
-        // для снимков страницы «Звук» во включённом тихом режиме: OSTROVOK_QUIET=1 (системную громкость не трогает)
+        // для снимков страницы «Звук» во включённом тихом режиме: OSTROVOK_QUIET=1
         if test_mode() && std::env::var_os("OSTROVOK_QUIET").is_some() {
             app.quiet_prev = Some(0.6);
-        }
-        // для снимков ленты дня: OSTROVOK_DAY=1 — три дела сегодня (утро, через час, вечер)
-        if test_mode() && std::env::var_os("OSTROVOK_DAY").is_some() {
-            let now = chrono::Local::now();
-            if let Some(mid) = now.date_naive().and_hms_opt(0, 0, 0).and_then(|m| m.and_local_timezone(chrono::Local).earliest()) {
-                let m = mid.timestamp();
-                let soon = (now.timestamp() + 3600).min(m + 86_340);
-                for (text, at) in [("Зарядка", m + 8 * 3600), ("Созвон с командой", soon), ("Полить цветы", m + 21 * 3600 + 1800)] {
-                    app.cfg.reminders.push(store::Reminder { text: text.into(), at, repeat: 0 });
-                }
-            }
-        }
-        if test_mode() && std::env::var_os("OSTROVOK_TODO").is_some() {
-            let today = chrono::Local::now().date_naive();
-            app.cfg.todos = [
-                ("Обновить драйверы видеокарты", false, Some(-1)),
-                ("Сделать резервную копию диска D", false, Some(0)),
-                ("Купить SSD на 2 ТБ", false, Some(3)),
-                ("Почистить автозагрузку", false, None),
-                ("Продлить антивирус", true, Some(-3)),
-            ]
-            .map(|(t, done, d): (&str, bool, Option<i64>)| store::Todo { text: t.to_string(), done, due: d.map(|d| (today + chrono::Duration::days(d)).format("%Y-%m-%d").to_string()) })
-            .to_vec();
-        }
-        if test_mode() && std::env::var_os("OSTROVOK_SHELF").is_some() {
-            app.cfg.shelf = ["C:\\Windows\\Web\\Wallpaper\\Theme1\\img1.jpg", "C:\\Windows\\explorer.exe", "C:\\Windows\\Web\\Wallpaper\\Theme1\\img13.jpg", "C:\\Windows\\System32\\notepad.exe", "C:\\Windows\\win.ini", "C:\\Windows\\Fonts", "C:\\нет\\такого.txt"].map(String::from).to_vec();
-        }
-        // для снимков: открыть строку поиска с готовым запросом
-        if let Ok(q) = std::env::var("OSTROVOK_QUERY") {
-            // для снимка пустого поля — выдуманное «Недавнее» вместо настоящего
-            if test_mode() {
-                app.cfg.recent = ["100 usd в рублях", "время токио", "калькулятор", "таймер 25"].map(String::from).to_vec();
-            }
-            app.query = q;
-            app.build_results();
-            app.palette_demo = true;
         }
         if let Ok(t) = std::env::var("OSTROVOK_HINT") {
             app.hint = smart_hint(&t);
@@ -2001,32 +1250,14 @@ impl App {
             app.mode = Mode::Panel;
             app.sticky = true;
             app.tab = match demo.as_str() {
-                "ai" => Tab::Ai,
                 "shot" => {
-                    // для снимков: карточка с тем, что сейчас на экране (файл не создаётся)
                     if let Ok((w, h, px)) = sys::capture_screen() {
-                        app.show_shot(&cc.egui_ctx, w, h, px, r"C:\Users\user\Pictures\Островок\Снимок 2026-11-16 20-55-10.png".into());
-                        // две рамки разметки для вида (OSTROVOK_SHOT_MARKS=1)
-                        if std::env::var_os("OSTROVOK_SHOT_MARKS").is_some() {
-                            let (w, h) = (w as u32, h as u32);
-                            app.shot_marks = vec![[w / 10, h / 8, w * 4 / 10, h * 3 / 8], [w * 55 / 100, h / 2, w * 9 / 10, h * 8 / 10]];
-                        }
+                        app.show_shot(&cc.egui_ctx, w, h, px, r"C:\Users\user\Pictures\Островок\Снимок.png".into());
                     }
                     Tab::Shot
                 }
-                "notes" => {
-                    // для снимков: образцы заметок (в проверочном запуске они не сохраняются)
-                    app.notes = ["Перед катками\n- [x] обновить драйвер видеокарты\n- [x] почистить диск C\n- [ ] закрыть лишние вкладки\n- [ ] проверить микрофон в Discord", "Идеи для острова\nгромкость по приложениям колесом\nвиджет загрузки видеокарты", "Сборка ПК\nвзять второй SSD на 1 ТБ\nпоменять термопасту", "Сервер Minecraft\nперезагружать по вторникам"].map(String::from).to_vec();
-                    Tab::Notes
-                }
-                "jarvis" => Tab::Jarvis,
-                "jarvis-settings" => {
-                    app.jv_view = 1;
-                    Tab::Jarvis
-                }
                 "control" => Tab::Control,
                 "pult" => {
-                    // для снимков: образцы устройств и батареи (опрос их не перезапишет)
                     let mut s = lock(&app.pult);
                     s.frozen = true;
                     s.brightness = Some(70);
@@ -2040,7 +1271,6 @@ impl App {
                     Tab::Pult
                 }
                 "game" => {
-                    // для снимков: образцы замеров, помех и последней игры (потоки их не перезапишут)
                     let mut s = lock(&app.game);
                     s.frozen = true;
                     game::fill_demo(&mut s);
@@ -2048,70 +1278,49 @@ impl App {
                     Tab::Game
                 }
                 "inbox" => {
-                    // для снимков: выдуманные сообщения (в проверочном запуске уведомления не читаются)
                     let samples = [
                         ("Telegram", "Мирон", "скинь потом ту ссылку на релиз", [0x2A, 0xAB, 0xEE], 2),
                         ("Discord", "#general · Лёша", "кто сегодня в кс? собираем пятёрку к девяти", [0x58, 0x65, 0xF2], 14),
                         ("Telegram", "Steam", "Скидка 70% на игру из вашего списка желаемого", [0x2A, 0xAB, 0xEE], 47),
-                        ("WhatsApp", "Доставка", "Курьер будет с 18:00 до 20:00", [0x25, 0xD3, 0x66], 95),
-                        ("Discord", "Аня", "смотри что нашла, это же наш остров", [0x58, 0x65, 0xF2], 180),
                     ];
                     for (app_name, title, body, color, mins) in samples.into_iter().rev() {
                         app.push_inbox(live::Notice { app: app_name.into(), title: title.into(), body: body.into() }, color);
                         app.inbox[0].at = chrono::Local::now() - chrono::Duration::minutes(mins);
                     }
-                    // для снимка с включённым фильтром: OSTROVOK_INBOX_FILTER=Discord
-                    app.inbox_filter = std::env::var("OSTROVOK_INBOX_FILTER").ok().filter(|f| !f.is_empty());
                     Tab::Inbox
                 }
+                "home-inbox" => {
+                    let samples = [
+                        ("Discord", "Projarka21", "Отправлен image.png", [0x58, 0x65, 0xF2], 2),
+                        ("Discord", "Wipe Feed", "@here новый пост", [0x58, 0x65, 0xF2], 12),
+                        ("Telegram", "Мирон", "го в кс вечером?", [0x2A, 0xAB, 0xEE], 25),
+                        ("Steam", "Друзья", "приглашение в лобби", [0x66, 0xC0, 0xF4], 40),
+                    ];
+                    for (app_name, title, body, color, mins) in samples.into_iter().rev() {
+                        app.push_inbox(live::Notice { app: app_name.into(), title: title.into(), body: body.into() }, color);
+                        app.inbox[0].at = chrono::Local::now() - chrono::Duration::minutes(mins);
+                    }
+                    app.weather = Some(weather::Now {
+                        temp: 8.0,
+                        code: 61,
+                        utc_offset: 3600,
+                        feels: 6.0,
+                        wind: 4.0,
+                        humidity: 85.0,
+                        sunrise: String::new(),
+                        sunset: String::new(),
+                        hours: vec![weather::Hour { hour: { use chrono::Timelike; chrono::Local::now().hour() }, temp: 8.0, code: 61, rain: 88.0 }],
+                        days: Vec::new(),
+                        city: "Минден".into(),
+                    });
+                    Tab::Home
+                }
                 "music" => Tab::Music,
-                "remind" => Tab::Remind,
-                "qr" => {
-                    app.qr_text = "https://qutlawsoasis-debug.github.io/Ostrovok/".into();
-                    Tab::Qr
-                }
-                "shelf" => Tab::Shelf,
                 "weather" => Tab::Weather,
-                "timer" => Tab::Timer,
-                "calendar" => {
-                    // для снимков: несколько дел на ближайшие дни
-                    let now = chrono::Local::now().timestamp();
-                    for (days, hour, text) in [(0, 3, "Созвон с командой"), (0, 5, "Забрать посылку"), (2, 4, "Оплатить интернет"), (6, 2, "День рождения Миши")] {
-                        app.cfg.reminders.push(store::Reminder { text: text.into(), at: now + days * 86400 + hour * 3600, repeat: 0 });
-                    }
-                    // и дела: без срока, просроченное, сделанное сегодня, на послезавтра
-                    let day = |d: i64| (chrono::Local::now().date_naive() + chrono::Duration::days(d)).format("%Y-%m-%d").to_string();
-                    for (text, done, due) in [("Купить хлеб", false, None), ("Отправить отчёт", false, Some(day(-1))), ("Позвонить в банк", true, Some(day(0))), ("Записаться к врачу", false, Some(day(2)))] {
-                        app.cfg.todos.push(store::Todo { text: text.into(), done, due });
-                    }
-                    Tab::Calendar
-                }
-                "clip" => {
-                    // для снимков: образцы записей, чтобы страница не была пустой
-                    app.clips = ["ghbdtn, rfr ltkf?", "https://github.com/qutlawsoasis-debug/Ostrovok", "#7C5CFF", "128 * 4 + 16", "Купить SSD на 2 ТБ и термопасту", r"C:\Windows\System32"].map(String::from).to_vec();
-                    // и несколько «снимков» — градиенты разных пропорций
-                    for (k, (w, h)) in [(1920usize, 1080usize), (800, 800), (1280, 720), (600, 900)].into_iter().enumerate() {
-                        let (a, b) = (hue(0.12 + k as f32 * 0.21, 1.0), hue(0.45 + k as f32 * 0.17, 1.0));
-                        let mut px = Vec::with_capacity(w * h * 4);
-                        for y in 0..h {
-                            for x in 0..w {
-                                let c = mix(a, b, (x + y) as f32 / (w + h) as f32);
-                                px.extend_from_slice(&[c.r(), c.g(), c.b(), 255]);
-                            }
-                        }
-                        app.push_clip_img(&cc.egui_ctx, w, h, px);
-                    }
-                    Tab::Clip
-                }
-                "todo" => Tab::Todo,
+                "clip" => Tab::Clip,
                 "system" => Tab::System,
-                "system-cpu" => {
-                    app.procs_by_cpu = true;
-                    Tab::System
-                }
                 "sound" => Tab::Sound,
                 "settings" => Tab::Settings,
-                "tools" => Tab::Tools,
                 _ => Tab::Home,
             };
             app.tab_seen = app.tab;
@@ -2183,12 +1392,6 @@ impl App {
         self.glow = Some((accent(), Instant::now()));
     }
 
-    /// Отмечает несохранённую правку заметок: момент ставится только при первой правке.
-    fn mark_notes_dirty(&mut self) {
-        self.notes_dirty.get_or_insert_with(Instant::now);
-        store::set_snapshot_notes(&self.notes);
-    }
-
     fn show_toast(&mut self, glyph: &'static str, color: [u8; 3], title: &str, text: &str, secs: u64, cover: bool) {
         // идёт игра: остров молчит (напоминания копятся в held_reminder, сводка — после игры)
         if self.game_quiet {
@@ -2255,15 +1458,49 @@ impl App {
         }
     }
 
-    fn start_timer(&mut self, minutes: f64) {
-        if !timer_minutes_ok(minutes) {
-            return;
+    fn run_action(&mut self, id: &str, ctx: &egui::Context) {
+        match id {
+            "region" => {
+                let seq0 = sys::clipboard_seq();
+                sys::open("ms-screenclip:");
+                self.mode = Mode::Pill;
+                self.notify("Выделите область на экране");
+                let (tx, ctx) = (self.tx.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let start = Instant::now();
+                    while start.elapsed() < Duration::from_secs(90) {
+                        std::thread::sleep(Duration::from_millis(300));
+                        if sys::clipboard_seq() == seq0 {
+                            continue;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                        if let Some(img) = arboard::Clipboard::new().ok().and_then(|mut cb| cb.get_image().ok()) {
+                            let _ = tx.send(Msg::Shot(img.width, img.height, img.bytes.into_owned()));
+                            ctx.request_repaint();
+                        }
+                        return;
+                    }
+                });
+            }
+            "full" => {
+                self.mode = Mode::Pill;
+                self.shot = Some(6);
+            }
+            "ocr" => self.ocr_from_snip(ctx),
+            "picker" => {
+                self.mode = Mode::Pill;
+                self.pick_at = Some(Instant::now() + Duration::from_secs(3));
+            }
+            "cleantext" => match self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) {
+                Some(text) if !text.is_empty() => {
+                    self.set_clipboard(&text);
+                    self.notify("Оформление убрано — в буфере чистый текст");
+                }
+                _ => self.notify("В буфере нет текста"),
+            },
+            "command" => self.toggle_palette(ctx),
+            _ => {}
         }
-        self.timer_end = Some(Instant::now() + Duration::from_secs_f64(minutes * 60.0));
-        self.timer_total = (minutes * 60.0) as f32;
-        self.timer_paused = None;
-        self.timer_clock = sys::sleep_clock();
-        self.notify(&format!("Таймер на {} мин", fmt_num(minutes)));
     }
 
     fn set_clipboard(&mut self, text: &str) {
@@ -2399,65 +1636,6 @@ impl App {
         }
         let low = q.to_lowercase();
 
-        if let Some(cmd) = parse_quick(&q, chrono::Local::now().naive_local()).filter(|_| SHOW_DAY) {
-            let today = chrono::Local::now().date_naive();
-            let title = match &cmd {
-                Quick::Todo(t) => format!("Добавить дело: {t}"),
-                Quick::Note(t) => format!("Новая заметка: {t}"),
-                Quick::Remind(t, at) => {
-                    let day = if at.date() == today { "сегодня".to_string() } else if at.date() == today.succ_opt().unwrap_or(today) { "завтра".to_string() } else { at.format("%d.%m").to_string() };
-                    format!("Напомнить {day} в {}: {t}", at.format("%H:%M"))
-                }
-            };
-            self.results.push(Item { title, sub: "Enter".into(), action: Action::Quick(cmd) });
-        }
-
-        // счёт дней: «через 45 дней», «до нового года», «15.02.2027» (быстрые команды важнее)
-        let mut date_items = 0;
-        if self.results.is_empty() {
-            if let Some((d, title)) = date_query(&q, chrono::Local::now().date_naive()) {
-                self.results.push(Item { title, sub: "скопировать".into(), action: Action::Copy(d.format("%d.%m.%Y").to_string()) });
-                date_items = 1;
-            }
-        }
-
-        // «время токио» — местное время в городе
-        for prefix in ["время ", "time "] {
-            if let Some(city) = low.strip_prefix(prefix).and_then(find_city) {
-                let utc = chrono::Utc::now().naive_utc();
-                let there = utc + chrono::Duration::minutes(city_offset(city, utc) as i64);
-                let t = there.format("%H:%M").to_string();
-                self.results.push(Item {
-                    title: format!("{} — {t} ({})", city.show, world_label(chrono::Local::now().naive_local(), there)),
-                    sub: "скопировать".into(),
-                    action: Action::Copy(format!("{} {t}", city.show)),
-                });
-            }
-        }
-
-        for prefix in ["таймер ", "timer "] {
-            if let Some(rest) = low.strip_prefix(prefix) {
-                if let Some(m) = rest.trim().replace(',', ".").parse::<f64>().ok().filter(|m| timer_minutes_ok(*m)) {
-                    self.results.push(Item {
-                        title: format!("Таймер на {} мин", fmt_num(m)),
-                        sub: "запустить".into(),
-                        action: Action::Timer(m),
-                    });
-                }
-            }
-        }
-
-        // конвертер: единицы считаются сразу, для валют подгружаются курсы
-        let rates = self.rates.get();
-        for (title, value, sub) in convert::convert(&q, rates.as_ref()) {
-            // курсов нет и загрузить не вышло — говорим честно, а не «загружается» до бесконечности
-            let title = if rates.is_none() && value.is_empty() && self.rates.failed() { "Нет связи — курсы валют недоступны, попробую позже".to_string() } else { title };
-            let action = if value.is_empty() { Action::Copy(String::new()) } else { Action::Copy(value) };
-            self.results.push(Item { title, sub: sub.into(), action });
-        }
-        // ответ про дату не прячет «Спросить ИИ» (быстрые команды и конвертер — прячут)
-        let converted = self.results.len() > date_items;
-
         let is_expr = calc_candidate(&q);
         if is_expr {
             if let Some(s) = calc_answer(&q) {
@@ -2501,9 +1679,6 @@ impl App {
             let url = if q.starts_with("http://") || q.starts_with("https://") { q.clone() } else { format!("https://{q}") };
             self.results.push(Item { title: format!("Открыть {q}"), sub: "сайт".into(), action: Action::Url(url) });
         }
-        if !is_expr && !converted {
-            self.results.push(Item { title: format!("Спросить ИИ: {q}"), sub: "чат".into(), action: Action::Ask(q.clone()) });
-        }
         self.results.push(Item {
             title: format!("Искать «{q}» в интернете"),
             sub: "Google".into(),
@@ -2519,7 +1694,6 @@ impl App {
         self.icon_failed.retain(|_, t| now.saturating_duration_since(*t) < ICON_RETRY);
         let apps = lock(&self.apps);
         let mut keep: std::collections::HashSet<&str> = apps.iter().map(|a| a.1.as_str()).collect();
-        keep.extend(self.cfg.shelf.iter().map(String::as_str));
         keep.extend(self.cfg.apps.iter().map(|a| a.path.as_str()));
         keep.extend(self.mixer.iter().map(|a| a.path.as_str()));
         keep.extend(self.results.iter().filter_map(|r| if let Action::Launch(p) = &r.action { Some(p.as_str()) } else { None }));
@@ -2630,52 +1804,6 @@ impl App {
                 self.set_clipboard(&s);
                 self.notify(&format!("Скопировано: {s}"));
             }
-            Action::Timer(m) => {
-                // таймер из поиска заменяет «Фокус»: без сброса его минуты засчитывались как рабочий круг
-                if timer_minutes_ok(m) && self.focus.is_some() {
-                    self.credit_focus();
-                    self.focus = None;
-                }
-                self.start_timer(m)
-            }
-            Action::Ask(q) if self.api_key().is_empty() => self.open_ai_site(&q),
-            Action::Ask(q) => {
-                self.mode = Mode::Panel;
-                self.tab = Tab::Ai;
-                self.sticky = true;
-                self.ask(q);
-            }
-            Action::Quick(Quick::Todo(text)) => {
-                if push_todo(&mut self.cfg.todos, new_todo(&text)) {
-                    self.cfg.save();
-                    self.notify("Дело добавлено");
-                } else {
-                    self.notify(TODOS_FULL);
-                }
-            }
-            Action::Quick(Quick::Note(text)) => {
-                // пустую заметку в начале списка заменяем, иначе добавляем новую сверху
-                if self.notes.first().is_some_and(|n| n.trim().is_empty()) {
-                    self.notes[0] = text;
-                } else {
-                    self.notes.insert(0, text);
-                }
-                self.note_sel = 0;
-                self.mark_notes_dirty();
-                self.notify("Заметка сохранена");
-            }
-            Action::Quick(Quick::Remind(text, at)) => {
-                // в ночь перевода часов 02:30 бывает дважды (берём первое) или не бывает вовсе (03:30)
-                match resolve_here(at) {
-                    Some(t) => {
-                        self.cfg.reminders.push(store::Reminder { text, at: t.timestamp(), repeat: 0 });
-                        self.cfg.reminders.sort_by_key(|r| r.at);
-                        self.cfg.save();
-                        self.notify(&format!("Напомню в {}", at.format("%H:%M")));
-                    }
-                    None => self.notify("Не понял время"),
-                }
-            }
         }
     }
 
@@ -2748,10 +1876,6 @@ impl App {
         } else if self.mix_push.1.is_some() {
             ctx.request_repaint_after(MIX_PUSH_EVERY);
         }
-        if self.palette_demo {
-            self.mode = Mode::Palette;
-            self.sticky = true;
-        }
         // столбики эквалайзера догоняют звук плавно, без дрожания
         let snd = self.sound.frame();
         for (b, t) in self.bars.iter_mut().zip(snd.bands) {
@@ -2761,18 +1885,6 @@ impl App {
         self.vu_avg += (self.vu_level - self.vu_avg) * 0.05;
         let bass = if self.sound.active() { snd.bass } else { meter::beat(self.vu_level, self.vu_avg) };
         self.beat += (bass - self.beat) * 0.4;
-        // постоянное прослушивание включается и выключается по настройке
-        if !test_mode() && self.cfg.jarvis_listen != self.ears.watching() {
-            if self.cfg.jarvis_listen {
-                let (tx, c) = (self.tx.clone(), ctx.clone());
-                self.ears.watch(self.voice.speaking(), move |h| {
-                    let _ = tx.send(Msg::Heard(h));
-                    c.request_repaint();
-                });
-            } else {
-                self.ears.unwatch();
-            }
-        }
         // «Пульт»: только что подключённые наушники — короткая плашка в свёрнутом острове
         let fresh: Vec<pult::BtDevice> = {
             let mut s = lock(&self.pult);
@@ -2883,23 +1995,6 @@ impl App {
                     Ok(path) => self.show_shot(ctx, w, h, px, path),
                     Err(e) => self.notify(&format!("Ошибка: {e}")),
                 },
-                Msg::Jarvis(ev) => self.jarvis_event(ev),
-                Msg::Heard(h) => self.jarvis_heard(h, ctx),
-                Msg::Ai(res) => {
-                    self.ai_busy = false;
-                    match res {
-                        Ok(text) => self.ai_chat.push((false, text)),
-                        Err(e) => {
-                            // вопрос без ответа убираем из истории, чтобы роли в переписке чередовались
-                            if self.ai_chat.last().is_some_and(|m| m.0) {
-                                if let Some((_, q)) = self.ai_chat.pop() {
-                                    self.ai_input = q;
-                                }
-                            }
-                            self.notify(&e);
-                        }
-                    }
-                }
                 Msg::CityFailed(req, text) => {
                     if req == self.city_req {
                         self.notify(&text);
@@ -2940,13 +2035,6 @@ impl App {
         if self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.toast_tab = None;
-        }
-        // напоминание, сработавшее во время игры, — когда игра кончилась и остров свободен
-        if !self.game_quiet && self.toast.is_none() && self.mode == Mode::Pill {
-            if let Some(t) = self.held_reminder.take() {
-                // «отложенное»: молчали не только в игре, но и над любым полноэкранным окном
-                self.show_toast("\u{E823}", [0xFF, 0x6B, 0x61], "Отложенное напоминание", &t, 12, false);
-            }
         }
         // новый трек — живое уведомление «сейчас играет»
         if let Some(m) = &self.media_now {
@@ -3189,34 +2277,6 @@ impl App {
             }
         }
 
-        if let Some(end) = self.timer_end.filter(|&end| now >= end) {
-            self.timer_end = None;
-            sys::beep();
-            // работа кончилась — перерыв; перерыв кончился — снова работа; проспали срок — стоп без зачёта
-            let slept = self.timer_clock.zip(sys::sleep_clock()).map(|(a, b)| sys::slept_between(a, b));
-            match timer_finish(self.focus, now.saturating_duration_since(end), slept) {
-                TimerFinish::Break(round) => {
-                    self.log_focus(25);
-                    self.focus = Some((true, round));
-                    self.start_timer(5.0);
-                    self.show_toast("\u{E916}", [0x30, 0xD1, 0x58], "Перерыв 5 минут", &format!("круг {round} пройден — отдохните"), 6, false);
-                }
-                TimerFinish::Work(rounds) => {
-                    self.focus = Some((false, rounds));
-                    self.start_timer(25.0);
-                    self.show_toast("\u{E916}", [0xFF, 0xB3, 0x40], "Фокус 25 минут", "перерыв окончен — за работу", 6, false);
-                }
-                TimerFinish::Slept => {
-                    self.focus = None;
-                    self.timer_paused = None;
-                    self.show_toast("\u{E916}", [0xFF, 0xB3, 0x40], "Таймер закончился, пока компьютер спал", "круг не засчитан", 8, false);
-                }
-                TimerFinish::Done => self.show_toast("\u{E916}", [0x30, 0xD1, 0x58], "Таймер завершён", "Время вышло", 8, false),
-            }
-            self.emotion = Emotion::Surprised;
-            self.emotion_until = now + Duration::from_secs(4);
-        }
-
         if let Some(at) = self.pick_at {
             if now >= at {
                 self.pick_at = None;
@@ -3234,46 +2294,6 @@ impl App {
         }
 
         self.tick_hints(now);
-
-        let stamp = chrono::Local::now().timestamp();
-        if self.cfg.reminders.iter().any(|r| r.at <= stamp) {
-            let due: Vec<String> = self.cfg.reminders.iter().filter(|r| r.at <= stamp).map(|r| r.text.clone()).collect();
-            // повторяющиеся переносим на следующий срок, разовые удаляем
-            let now_local = chrono::DateTime::from_timestamp(stamp, 0).map_or_else(|| chrono::Local::now().naive_local(), |d| d.with_timezone(&chrono::Local).naive_local());
-            for r in self.cfg.reminders.iter_mut().filter(|r| r.at <= stamp && r.repeat != 0) {
-                let next = chrono::DateTime::from_timestamp(r.at, 0)
-                    .and_then(|d| reschedule(d.with_timezone(&chrono::Local).naive_local(), r.repeat, now_local, stamp, |x| {
-                        use chrono::TimeZone;
-                        chrono::Local.from_local_datetime(&x)
-                    }));
-                match next {
-                    Some(n) => r.at = n,
-                    None => r.repeat = 0,
-                }
-            }
-            self.cfg.reminders.retain(|r| r.at > stamp);
-            self.cfg.reminders.sort_by_key(|r| r.at);
-            self.cfg.save();
-            sys::beep();
-            // в игре звук вовремя, а текст — после игры
-            if self.game_quiet {
-                let t = due.join("; ");
-                match &mut self.held_reminder {
-                    Some(h) => {
-                        h.push_str("; ");
-                        h.push_str(&t);
-                    }
-                    None => self.held_reminder = Some(t),
-                }
-            }
-            self.show_toast("\u{E823}", [0xFF, 0x6B, 0x61], "Напоминание", &due.join("; "), 12, false);
-            // карточка живёт 12 с и режет текст — полный текст остаётся в «Уведомлениях»
-            for text in &due {
-                self.push_inbox(live::Notice { app: "Островок".into(), title: "Напоминание".into(), body: text.clone() }, [0xFF, 0x6B, 0x61]);
-            }
-            self.emotion = Emotion::Surprised;
-            self.emotion_until = now + Duration::from_secs(4);
-        }
 
         let in_call = self.live.discord.load(Ordering::Relaxed);
         match (in_call, self.call_since) {
@@ -3294,22 +2314,6 @@ impl App {
 
         if self.cfg.lat.is_some() && quiet::allowed(quiet::Job::Weather, self.fs_now) && self.weather_at.map_or(true, |t| now.duration_since(t) > weather::retry_after(self.weather_fails)) {
             self.refresh_weather(ctx);
-        }
-
-        // заметки пишутся не позже 1,5 с после первой несохранённой правки, даже при непрерывном наборе
-        match store::due_flush(self.notes_dirty, now) {
-            store::Flush::Save => {
-                if store::save_notes(&self.notes) {
-                    self.notes_dirty = None;
-                    self.notes_fails = 0;
-                } else {
-                    // файл занят (OneDrive, антивирус): текст ждёт в снимке, повтор всё реже — до раза в 30 с
-                    self.notes_fails = self.notes_fails.saturating_add(1);
-                    self.notes_dirty = Some(now + notes_retry_delay(self.notes_fails));
-                }
-            }
-            store::Flush::WaitFor(d) => ctx.request_repaint_after(d),
-            store::Flush::Idle => {}
         }
 
         // полноэкранное приложение смотрим на мониторе, где стоит остров (его могли перетащить)
@@ -3347,25 +2351,15 @@ impl App {
         if fg != 0 {
             self.last_fg = fg;
         }
-        // пароль Wi‑Fi и закодированный QR живут только пока открыта страница QR
-        let qr_open = qr_page_open(self.mode, self.tab);
-        if qr_left(self.qr_was_open, qr_open) {
-            self.qr_cache = None;
-            wipe_string(&mut self.wifi_pass);
-            self.wifi_show = false;
-        }
-        self.qr_was_open = qr_open;
         self.tick_index(ctx, now);
         if now.duration_since(self.stats_at) >= Duration::from_millis(1500) {
             self.stats_at = now;
-            // отложенная блокировка или сон со страницы «Управление»
             if let Some((action, at, warned)) = self.power_timer {
                 let left = at.saturating_duration_since(now).as_secs();
                 let (fire, warn) = power_due(left, warned);
                 if fire {
                     self.power_timer = None;
                     if !test_mode() {
-                        store::save_notes(&self.notes);
                         sys::power(action);
                     }
                 } else if warn {
@@ -3423,25 +2417,13 @@ impl App {
             v.push(Seg::Track(if m.artist.trim().is_empty() { m.title.clone() } else { format!("{} — {}", m.title, m.artist) }));
         }
         v.push(Seg::Text(chrono::Local::now().format("%H:%M").to_string(), fg()));
-        // напоминание скоро — обратный отсчёт с колокольчиком
-        let stamp = chrono::Local::now().timestamp();
-        // за 15 минут и с началом текста: «12 мин · созвон» понятнее, чем просто «12 мин»
-        if let Some(r) = self.cfg.reminders.iter().filter(|r| r.at > stamp && r.at - stamp <= 900).min_by_key(|r| r.at) {
-            let mins = ((r.at - stamp) as f64 / 60.0).ceil() as i64;
-            let label = short_label(&r.text, 14);
-            let text = if label.is_empty() { format!("\u{E823} {mins} мин") } else { format!("\u{E823} {mins} мин · {label}") };
-            v.push(Seg::Text(text, Color32::from_rgb(0xFF, 0x8A, 0x7A)));
-        }
-        // итог последней игры — 10 минут после неё, если не играет музыка (иначе пилюля переполнится)
+        // итог последней игры — 10 минут после неё, если не играет музыка
         if let Some((text, c, _)) = self.last_game.as_ref().filter(|g| g.2.elapsed() < GAME_RECAP_PILL && !playing) {
-            v.push(Seg::Text(format!("\u{E7FC} {text}"), Color32::from_rgb(c[0], c[1], c[2])));
+            v.push(Seg::Text(format!("\u{E7FC} {text}"), mix(Color32::from_rgb(c[0], c[1], c[2]), fg(), 0.35)));
         }
         if self.inbox_unread > 0 {
-            let c = self.inbox.first().map_or([0x3A, 0x9B, 0xFF], |i| i.color);
-            v.push(Seg::Badge(self.inbox_unread, Color32::from_rgb(c[0], c[1], c[2])));
-        }
-        if let (Some(end), true) = (self.timer_end, self.fx.is_none()) {
-            v.push(Seg::Text(fmt_left(end), accent()));
+            let c = self.inbox.first().map_or([0xE8, 0xEC, 0xF4], |i| i.color);
+            v.push(Seg::Badge(self.inbox_unread, mix(Color32::from_rgb(c[0], c[1], c[2]), fg(), 0.25)));
         }
         if let (Some(since), true) = (self.call_since, self.fx.is_none()) {
             let secs = since.elapsed().as_secs();
@@ -3819,76 +2801,110 @@ impl App {
     }
 
     fn ui_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Четыре раздела вместо шести групп и двадцати вкладок. У «Сейчас» и «Инструментов» внутренние
-        // страницы открываются из карточек и плиток, а в шапке тогда видно «‹ раздел · страница».
-        // У «Дня» и «Системы» страницы — рядом текстом, как раньше. Первая страница группы — её корень.
         let current = nav_group(self.tab);
         let current_root = NAV[current].2[0].0;
         let tabs_row = NAV[current].3;
         let mut go: Option<Tab> = None;
         let row = ui.available_rect_before_wrap();
         let mid = row.top() + 15.0;
-        let mut x = row.left() + 46.0;
+        // ── компактный сегмент-бар слева: Сейчас · Звук · Игра · Система · Входящие (с точкой непрочитанных)
+        let mut x = row.left() + 36.0;
+        let pill_bar_h = 30.0;
         for (gi, (glyph, name, pages, _)) in NAV.iter().enumerate() {
-            let id = ui.id().with(("group", *name));
-            let r = Rect::from_min_size(pos2(x, row.top()), vec2(34.0, 30.0));
-            let resp = ui.interact(r, id, Sense::click()).on_hover_text(*name);
-            let sel = ui.ctx().animate_bool_with_time(id.with("sel"), gi == current, 0.14);
-            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
-            if sel > 0.0 || hov > 0.0 {
-                glass_chip(ui.painter(), r, R_CTRL, sel * 0.9 + hov * (1.0 - sel) * 0.4);
+            if gi == 4 {
+                continue; // Settings вынесен отдельной кнопкой справа
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, *glyph, FontId::proportional(15.0), mix(dim(), fg(), sel.max(hov * 0.6)));
-            // повторный щелчок по своему разделу возвращает на его главную страницу
+            let id = ui.id().with(("group", *name));
+            let active = gi == current;
+            let text_w = ui.painter().layout_no_wrap((*name).to_string(), semi(12.5), fg()).size().x;
+            let has_badge = gi == 3 && self.inbox_unread > 0;
+            let w = (if active { 28.0 + text_w + 10.0 } else { 32.0 }) + if has_badge && !active { 8.0 } else if has_badge { 16.0 } else { 0.0 };
+            let r = Rect::from_min_size(pos2(x, row.top()), vec2(w, pill_bar_h));
+            let resp = ui.interact(r, id, Sense::click()).on_hover_text(*name);
+            let sel = ui.ctx().animate_bool_with_time(id.with("sel"), active, 0.14);
+            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
+            if sel > 0.01 || hov > 0.01 {
+                glass_chip(ui.painter(), r, R_CTRL, sel * 1.0 + hov * (1.0 - sel) * 0.45);
+            }
+            let fg_c = mix(dim(), fg(), sel.max(hov * 0.7));
+            let icon_x = if active { r.left() + 16.0 } else { r.center().x - if has_badge { 3.0 } else { 0.0 } };
+            ui.painter().text(pos2(icon_x, mid), Align2::CENTER_CENTER, *glyph, FontId::proportional(13.5), fg_c);
+            if active {
+                ui.painter().text(pos2(r.left() + 27.0, mid), Align2::LEFT_CENTER, *name, semi(12.5), fg());
+            }
+            if has_badge {
+                let bx = r.right() - if active { 10.0 } else { 7.0 };
+                let by = if active { mid } else { r.top() + 8.0 };
+                ui.painter().circle_filled(pos2(bx, by), 3.0, accent());
+            }
             if resp.clicked() && (gi != current || self.tab != pages[0].0) {
                 go = Some(pages[0].0);
             }
-            x += 37.0;
+            x += w + 4.0;
         }
-        x += 5.0;
-        ui.painter().line_segment([pos2(x, row.top() + 8.0), pos2(x, row.top() + 22.0)], Stroke::new(1.0_f32, rgba(255, 255, 255, 34)));
-        x += 11.0;
+        // подвкладки раздела (или хлебная крошка «‹ Назад · Погода»)
         let pages = NAV[current].2;
-        if !tabs_row && self.tab != current_root {
-            // внутренняя страница: «‹ Раздел · Страница», щелчок по стрелке — назад
-            let back = Rect::from_min_size(pos2(x - 4.0, row.top() + 2.0), vec2(26.0, 26.0));
+        if current != 4 && !tabs_row && self.tab != current_root {
+            x += 4.0;
+            ui.painter().line_segment([pos2(x, row.top() + 8.0), pos2(x, row.top() + 22.0)], Stroke::new(1.0_f32, rgba(255, 255, 255, 26)));
+            x += 10.0;
+            let back = Rect::from_min_size(pos2(x, row.top() + 3.0), vec2(24.0, 24.0));
             let bresp = ui.interact(back, ui.id().with("nav-back"), Sense::click()).on_hover_text(format!("Назад: {}", NAV[current].1));
             let bh = ui.ctx().animate_bool_with_time(bresp.id.with("hov"), bresp.hovered(), 0.10);
-            glass_chip(ui.painter(), back, R_CTRL, 0.35 + 0.5 * bh);
-            ui.painter().text(back.center(), Align2::CENTER_CENTER, "\u{E76B}", FontId::proportional(11.0), mix(dim(), fg(), 0.5 + 0.5 * bh));
+            glass_chip(ui.painter(), back, R_CTRL, 0.35 + 0.55 * bh);
+            ui.painter().text(back.center(), Align2::CENTER_CENTER, "\u{E76B}", FontId::proportional(10.5), mix(dim(), fg(), 0.5 + 0.5 * bh));
             if bresp.clicked() {
                 go = Some(current_root);
             }
             let page = pages.iter().find(|p| p.0 == self.tab).map_or_else(|| hidden_page_name(self.tab), |p| p.1);
-            let r = ui.painter().text(pos2(back.right() + 9.0, mid), Align2::LEFT_CENTER, NAV[current].1, semi(13.0), dim());
-            ui.painter().text(pos2(r.right() + 6.0, mid), Align2::LEFT_CENTER, format!("·  {page}"), semi(13.5), fg());
-        } else if tabs_row {
+            ui.painter().text(pos2(back.right() + 8.0, mid), Align2::LEFT_CENTER, page, semi(12.5), fg());
+        } else if current != 4 && tabs_row {
+            x += 4.0;
+            ui.painter().line_segment([pos2(x, row.top() + 8.0), pos2(x, row.top() + 22.0)], Stroke::new(1.0_f32, rgba(255, 255, 255, 26)));
+            x += 8.0;
             for (t, name) in pages {
                 let id = ui.id().with(("page", *name));
-                let width = ui.painter().layout_no_wrap(name.to_string(), semi(13.0), fg()).size().x + 18.0;
-                let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(width, 26.0));
+                let width = ui.painter().layout_no_wrap(name.to_string(), semi(12.5), fg()).size().x + 14.0;
+                let r = Rect::from_min_size(pos2(x, row.top() + 3.0), vec2(width, 24.0));
                 let resp = ui.interact(r, id, Sense::click());
                 let sel = ui.ctx().animate_bool_with_time(id.with("sel"), self.tab == *t, 0.14);
                 let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, *name, semi(13.0), mix(dim(), fg(), sel.max(hov * 0.6)));
+                if sel > 0.01 {
+                    ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.bottom() - 1.0), vec2(width - 12.0, 1.5)), Rounding::same(1.0), Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), (sel * 220.0) as u8));
+                }
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, *name, semi(12.0), mix(dim(), fg(), sel.max(hov * 0.65)));
                 if resp.clicked() {
                     go = Some(*t);
                 }
-                x += width;
+                x += width + 2.0;
             }
-        } else {
-            // на главной странице раздела название тише: раздел и так виден по подсвеченному значку
-            ui.painter().text(pos2(x + 2.0, mid), Align2::LEFT_CENTER, NAV[current].1, semi(13.0), mix(dim(), fg(), 0.45));
+        } else if current == 4 {
+            x += 4.0;
+            ui.painter().line_segment([pos2(x, row.top() + 8.0), pos2(x, row.top() + 22.0)], Stroke::new(1.0_f32, rgba(255, 255, 255, 26)));
+            x += 12.0;
+            ui.painter().text(pos2(x, mid), Align2::LEFT_CENTER, "Настройки", semi(12.5), fg());
         }
-        {
-            let r = Rect::from_min_size(pos2(row.right() - 34.0, row.top()), vec2(34.0, 30.0));
-            let resp = ui.interact(r, ui.id().with("search"), Sense::click()).on_hover_text(format!("Поиск · {}", self.hotkey_name));
+        // справа: Буфер · Поиск · Настройки
+        let mut rx = row.right() - 30.0;
+        for (id_s, glyph, tip, is_active, action) in [
+            ("top-set", "\u{E713}", "Настройки".to_string(), self.tab == Tab::Settings, 2u8),
+            ("search", "\u{E721}", format!("Поиск · {}", self.hotkey_name), false, 1u8),
+            ("top-clip", "\u{E77F}", "Буфер обмена".to_string(), self.tab == Tab::Clip, 0u8),
+        ] {
+            let r = Rect::from_min_size(pos2(rx, row.top()), vec2(30.0, pill_bar_h));
+            let resp = ui.interact(r, ui.id().with(id_s), Sense::click()).on_hover_text(tip);
+            let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), is_active, 0.14);
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-            glass_chip(ui.painter(), r, R_CTRL, 0.35 + 0.5 * hov);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "\u{E721}", FontId::proportional(14.0), mix(dim(), fg(), hov));
+            glass_chip(ui.painter(), r, R_CTRL, sel * 1.0 + hov * (1.0 - sel) * 0.55);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(13.5), mix(dim(), fg(), sel.max(hov * 0.85)));
             if resp.clicked() {
-                self.toggle_palette(ctx);
+                match action {
+                    0 => go = Some(if self.tab == Tab::Clip { Tab::Home } else { Tab::Clip }),
+                    1 => self.toggle_palette(ctx),
+                    _ => go = Some(if self.tab == Tab::Settings { Tab::Home } else { Tab::Settings }),
+                }
             }
+            rx -= 34.0;
         }
         ui.allocate_space(vec2(ui.available_width(), 30.0));
         if let Some(t) = go {
@@ -3896,14 +2912,8 @@ impl App {
         }
         ui.add_space(10.0);
         if self.tab != self.tab_seen {
-            // направление сдвига — по порядку страниц в разделах, а не по номеру в enum
             self.tab_dir = if nav_order(self.tab) > nav_order(self.tab_seen) { 1.0 } else { -1.0 };
             self.tab_seen = self.tab;
-            // при открытии полки перепроверяем только «не найденные» (флешку могли вставить):
-            // полная проверка всех путей в потоке окна подвешивала бы его на отключённых сетевых дисках
-            if self.tab == Tab::Shelf {
-                self.shelf_meta.retain(|_, v| v.is_some());
-            }
             self.tab_at = Instant::now();
         }
         let tab_t = ease(self.tab_at.elapsed().as_secs_f32() / 0.16);
@@ -3916,36 +2926,15 @@ impl App {
             Tab::Control => self.ui_control(ui),
             Tab::Pult => self.ui_pult(ui),
             Tab::Music => self.ui_music(ui),
-            Tab::Remind => self.ui_remind(ui),
-            Tab::Qr => self.ui_qr(ui),
-            Tab::Shelf => self.ui_shelf(ui),
-            Tab::Ai => self.ui_ai(ui),
-            Tab::Jarvis => self.ui_jarvis(ui),
             Tab::System => self.ui_system(ui),
             Tab::Sound => self.ui_sound(ui),
             Tab::Game => self.ui_game(ui),
             Tab::Weather => self.ui_weather(ui),
-            Tab::Timer => {
-                self.ui_timer(ui);
-                self.ui_focus_week(ui);
-            }
-            Tab::Calendar => {
-                self.ui_calendar(ui);
-                self.ui_world(ui);
-            }
             Tab::Clip => self.ui_clip(ui),
             Tab::Inbox => self.ui_inbox(ui),
-            Tab::Notes => self.ui_notes(ui),
-            Tab::Todo => self.ui_todo(ui),
             Tab::Shot => self.ui_shot(ui),
             Tab::Settings => self.ui_settings(ui, ctx),
-            Tab::Tools => self.ui_tools(ui, ctx),
         }
-        // Высоты страниц заданы числами (panel_height), и всё, что в них не влезало, обрезалось краем
-        // панели — как «Закрыть Островок» в настройках. Меряем, сколько содержимое заняло на самом деле,
-        // и дорастаем панелью ровно до него (и обратно, если содержимое стало меньше).
-        // Мерим только когда панель стоит на месте: во время пружины места то меньше, то больше
-        // (пружина перелетает цель), и подгонка раскачивала панель без конца — она дёргалась.
         if self.size_settled && tab_t >= 1.0 {
             let used = ui.min_rect().bottom() - area.top();
             let avail = area.height();
@@ -3959,716 +2948,36 @@ impl App {
         }
     }
 
-    /// Инструменты → QR-код.
-    fn ui_qr(&mut self, ui: &mut egui::Ui) {
-        // переключатель «Текст / Wi‑Fi» — две капсулы
-        ui.horizontal(|ui| {
-            for (wifi, label) in [(false, "\u{E8C1}  Текст"), (true, "\u{E701}  Wi‑Fi")] {
-                let w = ui.painter().layout_no_wrap(label.to_string(), semi(12.5), fg()).size().x + 26.0;
-                let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let on = self.qr_wifi == wifi;
-                glass_chip(ui.painter(), r, R_ROW, if on { 1.1 } else { 0.4 + 0.4 * hov });
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semi(12.5), if on { accent() } else { mix(dim(), fg(), hov) });
-                if resp.clicked() {
-                    self.qr_wifi = wifi;
-                }
-            }
-        });
-        ui.add_space(4.0);
-        let wifi_text;
-        let text: &str = if self.qr_wifi {
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.wifi_ssid).char_limit(1000).margin(egui::Margin::symmetric(9.0, 7.0)).hint_text(RichText::new("Сеть").color(dim())).desired_width(150.0));
-                if self.wifi_secure {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.wifi_pass)
-                            .char_limit(1000)
-                            .password(!self.wifi_show)
-                            .margin(egui::Margin::symmetric(9.0, 7.0))
-                            .hint_text(RichText::new("Пароль").color(dim()))
-                            .desired_width(150.0),
-                    );
-                    if jelly(ui, if self.wifi_show { "\u{ED1A}" } else { "\u{E7B3}" }).on_hover_text(if self.wifi_show { "Скрыть пароль" } else { "Показать пароль" }).clicked() {
-                        self.wifi_show = !self.wifi_show;
-                    }
-                }
-                if jelly(ui, if self.wifi_secure { "WPA" } else { "Без пароля" }).on_hover_text("Тип защиты сети — щелчок меняет").clicked() {
-                    self.wifi_secure = !self.wifi_secure;
-                }
-            });
-            wifi_text = wifi_payload(self.wifi_ssid.trim(), &self.wifi_pass, self.wifi_secure);
-            &wifi_text
-        } else {
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 120.0).max(120.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.qr_text)
-                        .char_limit(1000)
-                        .margin(egui::Margin::symmetric(9.0, 7.0))
-                        .hint_text(RichText::new("Текст или ссылка").color(dim()))
-                        .desired_width(w),
-                );
-                if jelly(ui, "Из буфера").clicked() {
-                    self.qr_text = self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()).unwrap_or_default().chars().take(400).collect();
-                }
-            });
-            self.qr_text.trim()
-        };
-        let text = text.to_string();
-        let text = text.as_str();
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 196.0), Sense::hover());
-        if text.is_empty() {
-            let hint = if self.qr_wifi { "Впишите имя сети — телефон подключится, наведя камеру" } else { "Впишите текст или ссылку — здесь появится код" };
-            empty_at(ui.painter(), area.center(), "\u{ED14}", "Кода пока нет", hint);
-            return;
-        }
-        // кодируем только при смене текста; копия клеток дешевле кодирования
-        match qr_cached(&mut self.qr_cache, text).cloned() {
-            Some((n, colors)) => {
-                let side = 168.0;
-                let sq = Rect::from_center_size(area.center() - vec2(90.0, 0.0), vec2(side, side));
-                let p = ui.painter();
-                p.rect_filled(sq.expand(12.0), Rounding::same(16.0), Color32::WHITE);
-                let cell = side / n as f32;
-                let ink = mix(Color32::from_rgb(18, 16, 34), accent(), 0.18);
-                // «глазки» по углам рисуются отдельно — скруглёнными квадратами
-                let finder = |x: usize, y: usize| (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
-                for (i, c) in colors.iter().enumerate() {
-                    let (x, y) = (i % n, i / n);
-                    if *c && !finder(x, y) {
-                        let at = sq.min + vec2((x as f32 + 0.5) * cell, (y as f32 + 0.5) * cell);
-                        p.circle_filled(at, cell * 0.49, ink);
-                    }
-                }
-                for (fx, fy) in [(0usize, 0usize), (n - 7, 0), (0, n - 7)] {
-                    let o = sq.min + vec2(fx as f32 * cell, fy as f32 * cell);
-                    let outer = Rect::from_min_size(o, vec2(7.0 * cell, 7.0 * cell));
-                    p.rect_stroke(outer.shrink(cell / 2.0), Rounding::same(cell * 1.8), Stroke::new(cell, ink));
-                    p.rect_filled(outer.shrink(cell * 2.0), Rounding::same(cell * 1.1), ink);
-                }
-                // справа — что в коде и что с ним сделать
-                let side_r = Rect::from_min_max(pos2(sq.right() + 40.0, sq.top() + 6.0), pos2(area.right(), sq.bottom()));
-                let kind = qr_kind(text);
-                p.text(side_r.min, Align2::LEFT_TOP, kind, semi(14.0), fg());
-                // у Wi‑Fi показываем только сеть и защиту — пароль на экран не выводим
-                let preview: String = if self.qr_wifi {
-                    format!("Сеть «{}» · {}", self.wifi_ssid.trim().chars().take(32).collect::<String>(), if self.wifi_secure { "WPA" } else { "без пароля" })
-                } else {
-                    text.chars().take(60).collect::<String>() + if text.chars().count() > 60 { "…" } else { "" }
-                };
-                p.with_clip_rect(side_r).text(side_r.min + vec2(0.0, 22.0), Align2::LEFT_TOP, preview, FontId::proportional(12.0), dim());
-                p.text(side_r.min + vec2(0.0, 42.0), Align2::LEFT_TOP, format!("{n}×{n} точек · наводите камеру телефона"), FontId::proportional(11.5), dim());
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(side_r.min + vec2(0.0, 74.0), side_r.max)));
-                let (mut copy, mut save) = (false, false);
-                child.horizontal(|ui| {
-                    copy = jelly(ui, "Копировать картинку").clicked();
-                    save = jelly(ui, "Сохранить PNG").clicked();
-                });
-                if copy || save {
-                    // для файла и буфера — строгие квадраты: так код читают любые сканеры
-                    let (scale, quiet) = (10u32, 4u32);
-                    let size = (n as u32 + quiet * 2) * scale;
-                    let img = image::RgbaImage::from_fn(size, size, |px, py| {
-                        let (x, y) = ((px / scale) as i64 - quiet as i64, (py / scale) as i64 - quiet as i64);
-                        let dark = x >= 0 && y >= 0 && (x as usize) < n && (y as usize) < n && colors[y as usize * n + x as usize];
-                        if dark { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, 255]) }
-                    });
-                    if save {
-                        let dir = sys::pictures_dir();
-                        let _ = std::fs::create_dir_all(&dir);
-                        let path = dir.join(format!("QR {}.png", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
-                        match img.save(&path) {
-                            Ok(_) => {
-                                self.notify("Сохранено в «Изображения»");
-                                sys::reveal(&path);
-                            }
-                            Err(_) => self.notify("Не удалось сохранить"),
-                        }
-                    }
-                    if copy {
-                        // свою запись в буфер не принимаем за новый снимок
-                        self.clip_skip = true;
-                        let ok = self.clipboard.as_mut().is_some_and(|cb| {
-                            cb.set_image(arboard::ImageData { width: size as usize, height: size as usize, bytes: std::borrow::Cow::Owned(img.into_raw()) }).is_ok()
-                        });
-                        self.notify(if ok { "Картинка кода скопирована" } else { "Не удалось скопировать" });
-                    }
-                }
-            }
-            None => {
-                ui.painter().text(area.center(), Align2::CENTER_CENTER, "Текст слишком длинный для кода", FontId::proportional(13.5), dim());
-            }
-        }
-    }
-
-    /// Инструменты → Напоминания.
-    fn ui_remind(&mut self, ui: &mut egui::Ui) {
-        let mut add = false;
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 250.0).max(120.0);
-            let t = ui.add(
-                egui::TextEdit::singleline(&mut self.remind_text)
-                    .margin(egui::Margin::symmetric(9.0, 7.0))
-                    .hint_text(RichText::new("О чём напомнить").color(dim()))
-                    .desired_width(w),
-            );
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.remind_time)
-                    .margin(egui::Margin::symmetric(9.0, 7.0))
-                    .hint_text(RichText::new("18:30 или +15").color(dim()))
-                    .desired_width(110.0),
-            );
-            // Enter работает в обоих полях (раньше — только во времени, а в тексте просто терялся фокус)
-            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-            // Enter в тексте при пустом времени — переходим в поле времени, а не ругаемся «не понял время»
-            if t.lost_focus() && enter && self.remind_time.trim().is_empty() {
-                r.request_focus();
-            } else {
-                add = (r.lost_focus() || t.lost_focus()) && enter;
-            }
-            add |= jelly(ui, "Добавить").clicked();
-        });
-        // быстрое время: щелчок подставляет время, а если текст уже вписан — сразу добавляет
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            // «завтра 9:00» — точное время, а не «+N минут»: пока пишут текст, оно не уплывает на 9:03
-            for (label, spec) in [("+5 мин", "+5".to_string()), ("+15 мин", "+15".into()), ("+1 час", "+60".into()), ("вечером 19:00", "19:00".into()), ("завтра 9:00", "завтра 9:00".into())] {
-                let w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), fg()).size().x + 20.0;
-                let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let on = self.remind_time == spec;
-                glass_chip(ui.painter(), r, R_ROW, if on { 1.1 } else { 0.4 + 0.5 * hov });
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), if on { accent() } else { mix(dim(), fg(), hov) });
-                if resp.clicked() {
-                    self.remind_time = spec;
-                    if !self.remind_text.trim().is_empty() {
-                        add = true;
-                    }
-                }
-            }
-            // повтор: щелчок перебирает «без повтора → каждый день → по будням → каждую неделю»
-            let on = self.remind_repeat != 0;
-            let label = format!("\u{E8EE}  {}", repeat_name(self.remind_repeat));
-            let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.0), fg()).size().x + 20.0;
-            let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::click());
-            let resp = resp.on_hover_text("Повтор нового напоминания — щелчок меняет");
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-            glass_chip(ui.painter(), r, R_ROW, if on { 1.1 } else { 0.4 + 0.5 * hov });
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), if on { accent() } else { mix(dim(), fg(), hov) });
-            if resp.clicked() {
-                self.remind_repeat = (self.remind_repeat + 1) % 4;
-            }
-        });
-        ui.add_space(2.0);
-        ui.label(RichText::new("Можно и из поиска: «напомни 18:30 позвонить» или «напомни через 15 мин чай».").color(dim()).size(11.5));
-        if add {
-            self.add_reminder();
-        }
-        let mut remove = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if self.cfg.reminders.is_empty() {
-                empty_state(ui, "\u{E823}", "Напоминаний пока нет", "Впишите дело и время выше — остров напомнит");
-            }
-            for (i, r) in self.cfg.reminders.iter().enumerate() {
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-                glass_chip(ui.painter(), row, R_CTRL, 0.45);
-                let when = chrono::DateTime::from_timestamp(r.at, 0)
-                    .map(|d| d.with_timezone(&chrono::Local).format("%d.%m  %H:%M").to_string())
-                    .unwrap_or_default();
-                let p = ui.painter().with_clip_rect(row);
-                p.text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, when, semi(13.0), accent());
-                let mut text_end = row.right() - 40.0;
-                if r.repeat != 0 {
-                    let g = p.layout_no_wrap(format!("\u{E8EE} {}", repeat_name(r.repeat)), FontId::proportional(11.5), accent());
-                    let at = pos2(text_end - g.size().x, row.center().y - g.size().y / 2.0);
-                    text_end = at.x - 10.0;
-                    p.galley(at, g, accent());
-                }
-                p.with_clip_rect(Rect::from_min_max(pos2(row.left() + 120.0, row.top()), pos2(text_end, row.bottom())))
-                    .text(pos2(row.left() + 120.0, row.center().y), Align2::LEFT_CENTER, &r.text, FontId::proportional(13.5), fg());
-                let x = Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), vec2(26.0, 26.0));
-                let resp = ui.interact(x, ui.id().with(("del-reminder", i)), Sense::click());
-                ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E711}", FontId::proportional(12.0), if resp.hovered() { fg() } else { dim() });
-                if resp.clicked() {
-                    remove = Some(i);
-                }
-            }
-        });
-        if let Some(i) = remove {
-            if i < self.cfg.reminders.len() {
-                self.cfg.reminders.remove(i);
-                self.cfg.save();
-            }
-        }
-    }
-
-    fn add_reminder(&mut self) {
-        use chrono::Local;
-        let text = self.remind_text.trim().to_string();
-        let spec = self.remind_time.trim().replace(',', ".");
-        if text.is_empty() {
-            self.notify("Впишите, о чём напомнить");
-            return;
-        }
-        let now = Local::now();
-        // «завтра 9:00» — ровно завтра в это время (кнопка быстрого времени и ручной ввод)
-        let low = spec.to_lowercase();
-        let tomorrow = low.strip_prefix("завтра").map(|t| t.trim()).map(|t| t.strip_prefix("в ").unwrap_or(t)).and_then(clock_spec);
-        let at = if let Some(time) = tomorrow {
-            let day = now.date_naive().succ_opt().map(|d| d.and_time(time));
-            day.and_then(|d| resolve_here(weekday_first(d, self.remind_repeat))).map(|d| d.timestamp())
-        } else if let Some(time) = clock_spec(&spec) {
-            let today = now.date_naive().and_time(time);
-            let day = if today <= now.naive_local() { today + chrono::Duration::days(1) } else { today };
-            resolve_here(weekday_first(day, self.remind_repeat)).map(|d| d.timestamp())
-        } else {
-            spec.trim_start_matches('+').parse::<f64>().ok().filter(|m| *m > 0.0 && *m < 60.0 * 24.0 * 30.0).map(|m| now.timestamp() + (m * 60.0) as i64)
-        };
-        match at {
-            Some(at) => {
-                self.cfg.reminders.push(store::Reminder { text, at, repeat: self.remind_repeat });
-                self.cfg.reminders.sort_by_key(|r| r.at);
-                self.cfg.save();
-                self.remind_text.clear();
-                self.remind_time.clear();
-                self.notify("Напоминание добавлено");
-            }
-            None => self.notify("Не понял время: напишите 18:30 или +15"),
-        }
-    }
-
-    /// Записи → Полка: файлы значками, как на рабочем столе. Щелчок открывает, правый щелчок — папку файла.
-    /// Записи → Дела: короткий список с галочками. Сделанное зачёркивается и уходит вниз.
-    fn ui_todo(&mut self, ui: &mut egui::Ui) {
-        let mut add = false;
-        ui.horizontal(|ui| {
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.todo_edit)
-                    .margin(egui::Margin::symmetric(9.0, 7.0))
-                    .hint_text(RichText::new("Что сделать · «до пятницы», «завтра», «до 5.12»").color(dim()))
-                    .desired_width(ui.available_width() - 112.0),
-            );
-            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            add = jelly(ui, "Добавить").clicked() || enter;
-            if enter {
-                r.request_focus();
-            }
-        });
-        if add {
-            let text = self.todo_edit.trim().to_string();
-            if !text.is_empty() {
-                if push_todo(&mut self.cfg.todos, new_todo(&text)) {
-                    self.todo_edit.clear();
-                    self.cfg.save();
-                } else {
-                    self.notify(TODOS_FULL);
-                }
-            }
-        }
-        if self.cfg.todos.is_empty() {
-            empty_state(ui, "\u{E73E}", "Дел нет", "Впишите дело выше и нажмите Enter");
-            return;
-        }
-        let left = self.cfg.todos.iter().filter(|t| !t.done).count();
-        let done = self.cfg.todos.len() - left;
-        let mut clear_done = false;
-        // строка прогресса: «Сделано 1 из 4», полоска и тихая ссылка «убрать сделанные»
-        {
-            ui.add_space(4.0);
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-            let p = ui.painter().clone();
-            let total = self.cfg.todos.len();
-            let title = if left == 0 { "Всё сделано".to_string() } else { format!("Сделано {done} из {total}") };
-            let t = p.text(pos2(row.left() + 4.0, row.center().y), Align2::LEFT_CENTER, title, semi(13.5), if left == 0 { accent() } else { fg() });
-            let link_w = if done > 0 { 132.0 } else { 0.0 };
-            if done > 0 {
-                let lr = Rect::from_min_max(pos2(row.right() - link_w, row.top()), row.max);
-                let resp = ui.interact(lr, ui.id().with("todo-clear"), Sense::click()).on_hover_text("Удалить отмеченные дела");
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let g = p.text(pos2(row.right() - 4.0, row.center().y), Align2::RIGHT_CENTER, "убрать сделанные", FontId::proportional(12.5), mix(dim(), fg(), hov));
-                if hov > 0.0 {
-                    p.line_segment([pos2(g.left(), g.bottom()), pos2(g.right(), g.bottom())], Stroke::new(1.0_f32, rgba(255, 255, 255, (90.0 * hov) as u8)));
-                }
-                clear_done = resp.clicked();
-            }
-            let bar = Rect::from_min_max(pos2(t.right() + 14.0, row.center().y - 2.5), pos2(row.right() - link_w - 14.0, row.center().y + 2.5));
-            if bar.width() > 20.0 {
-                let frac = ui.ctx().animate_value_with_time(ui.id().with("todo-frac"), done as f32 / total.max(1) as f32, 0.35);
-                p.rect_filled(bar, Rounding::same(2.5), rgba(255, 255, 255, 22));
-                if frac > 0.0 {
-                    let fill = Rect::from_min_max(bar.min, pos2(bar.left() + (bar.width() * frac).max(5.0), bar.bottom()));
-                    p.rect_filled(fill, Rounding::same(2.5), accent());
-                }
-            }
-            ui.add_space(6.0);
-        }
-        let (mut toggle, mut remove) = (None, None);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            // сначала несделанные со сроком (ближайший выше), потом без срока, потом сделанные
-            let today = chrono::Local::now().date_naive();
-            let due_of = |t: &store::Todo| t.due.as_deref().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
-            let mut order: Vec<usize> = (0..self.cfg.todos.len()).collect();
-            order.sort_by_key(|i| {
-                let t = &self.cfg.todos[*i];
-                (t.done, t.done || due_of(t).is_none(), if t.done { None } else { due_of(t) })
-            });
-            for i in order {
-                let item = &self.cfg.todos[i];
-                // у сделанного дела «просрочено» бессмысленно — показываем просто дату
-                let due = due_of(item).map(|d| if item.done { due_date_label(d) } else { due_label(d, today) });
-                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 38.0), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let k = ui.ctx().animate_bool_with_time(ui.id().with(("todo-done", &item.text)), item.done, 0.16);
-                let p = ui.painter();
-                // сделанные карточки тише: меньше стекла
-                glass_chip(p, row, R_ROW, (0.42 - 0.22 * k) + 0.45 * hov);
-                let c = pos2(row.left() + 20.0, row.center().y);
-                let a = accent();
-                p.circle_stroke(c, 8.5, Stroke::new(1.5_f32, mix(dim(), a, k.max(hov * 0.6))));
-                if k > 0.0 {
-                    p.circle_filled(c, 8.5 * k, a);
-                    p.text(c, Align2::CENTER_CENTER, "\u{E73E}", FontId::proportional(9.5), Color32::from_rgba_unmultiplied(16, 14, 28, (k * 255.0) as u8));
-                }
-                // срок — капсула справа: просрочено красным, сегодня оранжевым, остальное тихо
-                let mut text_end = row.right() - 34.0;
-                if let Some((label, level)) = &due {
-                    let col = if item.done { dim() } else {
-                        match level { 2 => Color32::from_rgb(0xFF, 0x6B, 0x6B), 1 => Color32::from_rgb(0xFF, 0xB3, 0x40), _ => mix(dim(), fg(), 0.35) }
-                    };
-                    let g = p.layout_no_wrap(label.clone(), FontId::proportional(11.5), col);
-                    let cap = Rect::from_min_size(pos2(text_end - g.size().x - 18.0, row.center().y - 10.0), vec2(g.size().x + 18.0, 20.0));
-                    let a = if *level > 0 && !item.done { 40 } else { 16 };
-                    p.rect_filled(cap, Rounding::same(10.0), Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a));
-                    p.galley(cap.center() - g.size() / 2.0, g, col);
-                    text_end = cap.left() - 8.0;
-                }
-                let text = p
-                    .with_clip_rect(Rect::from_min_max(pos2(row.left() + 40.0, row.top()), pos2(text_end, row.bottom())))
-                    .text(pos2(row.left() + 40.0, row.center().y), Align2::LEFT_CENTER, &item.text, FontId::proportional(13.5), mix(fg(), dim(), k));
-                if k > 0.0 {
-                    let end = text.left() + text.width().min(text_end - text.left()) * k;
-                    p.line_segment([pos2(text.left(), row.center().y + 1.0), pos2(end, row.center().y + 1.0)], Stroke::new(1.2_f32, dim()));
-                }
-                let x = Rect::from_center_size(pos2(row.right() - 16.0, row.center().y), vec2(24.0, 24.0));
-                let del = ui.interact(x, ui.id().with(("todo-del", i)), Sense::click());
-                if hov > 0.0 || del.hovered() {
-                    ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E711}", FontId::proportional(11.0), if del.hovered() { fg() } else { dim() });
-                }
-                if del.clicked() {
-                    remove = Some(i);
-                } else if resp.clicked() {
-                    toggle = Some(i);
-                }
-            }
-        });
-        if let Some(i) = toggle {
-            self.cfg.todos[i].done = !self.cfg.todos[i].done;
-            self.cfg.save();
-        }
-        if let Some(i) = remove {
-            self.cfg.todos.remove(i);
-            self.cfg.save();
-        }
-        if clear_done {
-            self.cfg.todos.retain(|t| !t.done);
-            self.cfg.save();
-        }
-    }
-
-    fn ui_shelf(&mut self, ui: &mut egui::Ui) {
-        if self.cfg.shelf.is_empty() {
-            empty_state(ui, "\u{E8B7}", "Полка пуста", "Перетащите файл на остров — он останется под рукой");
-            return;
-        }
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 120.0).max(80.0);
-            ui.allocate_ui_with_layout(vec2(w, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new("Щелчок — открыть, правый — показать в папке, можно вытащить мышью").color(dim()).size(12.5)).truncate());
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if jelly(ui, "Очистить").clicked() {
-                    self.cfg.shelf.clear();
-                    self.shelf_meta.clear();
-                    self.shelf_thumbs.clear();
-                    self.cfg.save();
-                }
-            });
-        });
-        // забираем миниатюры, прочитанные в фоне
-        for (path, px) in std::mem::take(&mut *lock(&self.shelf_thumb_q)) {
-            if !self.cfg.shelf.contains(&path) {
-                continue;
-            }
-            let tex = px.map(|(w, h, px)| ui.ctx().load_texture(format!("shelf-thumb-{path}"), egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR));
-            self.shelf_thumbs.insert(path, tex);
-        }
-        let mut drag: Option<String> = None;
-        let (mut open, mut remove) = (None, None);
-        let shelf_ctx = ui.ctx().clone();
-        let shelf_icons: Vec<_> = self.cfg.shelf.clone().iter().map(|p| self.request_icon(&shelf_ctx, p)).collect();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for (i, path) in self.cfg.shelf.iter().enumerate() {
-                    let (cell, resp) = ui.allocate_exact_size(vec2(104.0, 96.0), Sense::click_and_drag());
-                    if resp.drag_started() && std::path::Path::new(path).exists() {
-                        drag = Some(path.clone());
-                    }
-                    let file = std::path::Path::new(path);
-                    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or(path);
-                    let resp = resp.on_hover_text(path);
-                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                    let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
-                    if hov > 0.0 {
-                        ui.painter().rect_filled(cell, Rounding::same(14.0), rgba(255, 255, 255, (20.0 * hov) as u8));
-                    }
-                    // размер файла узнаём один раз; None — файла уже нет на месте
-                    let size = *self.shelf_meta.entry(path.clone()).or_insert_with(|| std::fs::metadata(path).ok().map(|m| if m.is_dir() { u64::MAX } else { m.len() }));
-                    let icon = &shelf_icons[i];
-                    // картинки: читаем в фоне один раз, пока читается — обычный значок
-                    if shelf_thumb_ok(path, size) && !self.shelf_thumbs.contains_key(path) {
-                        self.shelf_thumbs.insert(path.clone(), None);
-                        let (q, p, ctx) = (self.shelf_thumb_q.clone(), path.clone(), ui.ctx().clone());
-                        std::thread::spawn(move || {
-                            let px = load_thumb(&p);
-                            lock(&q).push((p, px));
-                            ctx.request_repaint();
-                        });
-                    }
-                    let thumb = if size.is_some() { self.shelf_thumbs.get(path).and_then(|t| t.as_ref()) } else { None };
-                    let side = 36.0 + 3.0 * hov - 3.0 * down;
-                    let icon_r = Rect::from_center_size(pos2(cell.center().x, cell.top() + 30.0), vec2(side, side));
-                    match (thumb, icon) {
-                        (Some(tex), _) => {
-                            let [w, h] = tex.size();
-                            let grow = 1.0 + 0.06 * hov - 0.05 * down;
-                            let (tw, th) = thumb_fit(w as u32, h as u32, 84.0 * grow, 44.0 * grow);
-                            let r = Rect::from_center_size(pos2(cell.center().x, cell.top() + 30.0), vec2(tw, th));
-                            // мягкая тень, сама картинка со скруглением и тонкая светлая рамка
-                            ui.painter().rect_filled(r.translate(vec2(0.0, 2.0)).expand(1.0), Rounding::same(8.0), rgba(0, 0, 0, 60));
-                            rounded_image(ui.painter(), tex, r, 7.0);
-                            ui.painter().rect_stroke(r, Rounding::same(7.0), Stroke::new(1.0_f32, rgba(255, 255, 255, (40.0 + 60.0 * hov) as u8)));
-                        }
-                        (None, Some(tex)) if size.is_some() => rounded_image(ui.painter(), tex, icon_r, 0.0),
-                        _ => {
-                            ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, "\u{E7C3}", FontId::proportional(26.0), dim());
-                        }
-                    }
-                    let short: String = if name.chars().count() > 15 { name.chars().take(14).collect::<String>() + "…" } else { name.to_string() };
-                    ui.painter().text(pos2(cell.center().x, cell.top() + 62.0), Align2::CENTER_CENTER, short, semi(11.5), if size.is_some() { fg() } else { dim() });
-                    let info = match size {
-                        None => "файл не найден".to_string(),
-                        Some(u64::MAX) => "папка".to_string(),
-                        Some(b) if b >= 1 << 30 => format!("{:.1} ГБ", b as f64 / (1u64 << 30) as f64).replace('.', ","),
-                        Some(b) if b >= 1 << 20 => format!("{:.1} МБ", b as f64 / (1u64 << 20) as f64).replace('.', ","),
-                        Some(b) => format!("{} КБ", (b / 1024).max(1)),
-                    };
-                    ui.painter().text(pos2(cell.center().x, cell.top() + 79.0), Align2::CENTER_CENTER, info, FontId::proportional(10.5), dim());
-                    // крестик в углу появляется под курсором
-                    let x = Rect::from_center_size(pos2(cell.right() - 14.0, cell.top() + 14.0), vec2(22.0, 22.0));
-                    let del = ui.interact(x, ui.id().with(("del-shelf", i)), Sense::click());
-                    if hov > 0.0 || del.hovered() {
-                        ui.painter().circle_filled(x.center(), 9.0, rgba(255, 255, 255, if del.hovered() { 60 } else { 26 }));
-                        ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E711}", FontId::proportional(9.5), fg());
-                    }
-                    if del.clicked() {
-                        remove = Some(i);
-                    } else if resp.clicked() {
-                        open = Some(path.clone());
-                    } else if resp.secondary_clicked() {
-                        open = file.parent().and_then(|d| d.to_str()).map(str::to_string);
-                    }
-                }
-            });
-        });
-        if let Some(path) = drag {
-            // Windows сама ведёт перетаскивание до конца; после него сбрасываем состояние мыши,
-            // потому что отпускание кнопки досталось другой программе
-            sys::drag_file(&path);
-            ui.ctx().input_mut(|i| i.pointer = Default::default());
-            self.sticky = true;
-        }
-        if let Some(path) = open {
-            // файл удалили, пока он лежал на полке: говорим об этом и помечаем значок «не найден»
-            if !path.starts_with("\\\\") && !std::path::Path::new(&path).exists() {
-                self.shelf_meta.insert(path, None);
-                self.notify("Файл не найден — его удалили или переместили");
-            } else {
-                sys::open(&path);
-            }
-        }
-        if let Some(i) = remove {
-            let path = self.cfg.shelf.remove(i);
-            self.shelf_meta.remove(&path);
-            self.shelf_thumbs.remove(&path);
-            self.cfg.save();
-            self.prune_icons();
-        }
-    }
-
-    /// Выполняет быстрое действие по его имени.
-    fn run_action(&mut self, id: &str, ctx: &egui::Context) {
-        match id {
-            "region" => {
-                let seq0 = sys::clipboard_seq();
-                sys::open("ms-screenclip:");
-                self.mode = Mode::Pill;
-                self.notify("Выделите область на экране");
-                // когда Windows положит снимок в буфер обмена — сохраняем его и показываем карточку
-                let (tx, ctx) = (self.tx.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let start = Instant::now();
-                    while start.elapsed() < Duration::from_secs(90) {
-                        std::thread::sleep(Duration::from_millis(300));
-                        if sys::clipboard_seq() == seq0 {
-                            continue;
-                        }
-                        std::thread::sleep(Duration::from_millis(250));
-                        if let Some(img) = arboard::Clipboard::new().ok().and_then(|mut cb| cb.get_image().ok()) {
-                            let _ = tx.send(Msg::Shot(img.width, img.height, img.bytes.into_owned()));
-                            ctx.request_repaint();
-                        }
-                        return;
-                    }
-                });
-            }
-            "full" => {
-                self.mode = Mode::Pill;
-                self.shot = Some(6);
-            }
-            "ocr" => self.ocr_from_snip(ctx),
-            "qr" => {
-                self.qr_text = self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()).unwrap_or_default().chars().take(400).collect();
-                self.tab = Tab::Qr;
-            }
-            "picker" => {
-                self.mode = Mode::Pill;
-                self.pick_at = Some(Instant::now() + Duration::from_secs(3));
-            }
-            "cleantext" => match self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) {
-                Some(text) if !text.is_empty() => {
-                    self.set_clipboard(&text);
-                    self.notify("Оформление убрано — в буфере чистый текст");
-                }
-                _ => self.notify("В буфере нет текста"),
-            },
-            "remind" => self.tab = Tab::Remind,
-            "command" => self.toggle_palette(ctx),
-            _ => {}
-        }
-    }
-
-    /// «Инструменты»: всё, что раньше было россыпью вкладок, — плитками с живой подписью.
-    fn ui_tools(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        enum Go {
-            Page(Tab),
-            Act(&'static str),
-        }
-        let timer = match (self.timer_end, self.timer_paused) {
-            (Some(end), _) => (format!("идёт · {}", fmt_left(end)), true),
-            (None, Some(_)) => ("на паузе".to_string(), true),
-            _ => (if self.focus.is_some() { "фокус".to_string() } else { "не запущен".to_string() }, false),
-        };
-        let clips = if self.clips.is_empty() { ("пусто".to_string(), false) } else { (count_word(self.clips.len(), "запись", "записи", "записей"), false) };
-        let notes = (count_word(self.notes.len(), "заметка", "заметки", "заметок"), false);
-        let shelf = if self.cfg.shelf.is_empty() { ("перетащите файл".to_string(), false) } else { (count_word(self.cfg.shelf.len(), "файл", "файла", "файлов"), false) };
-        let inbox = if self.inbox_unread > 0 {
-            (count_word(self.inbox_unread, "новое", "новых", "новых"), true)
-        } else if self.inbox.is_empty() {
-            ("пока пусто".to_string(), false)
-        } else {
-            (count_word(self.inbox.len(), "сообщение", "сообщения", "сообщений"), false)
-        };
-        let music = match self.media_now.as_ref() {
-            Some(m) if m.playing => (m.title.clone(), true),
-            Some(m) => (format!("пауза · {}", m.title), false),
-            None => ("ничего не играет".to_string(), false),
-        };
-        let ai = if self.api_key().is_empty() { ("нужен ключ".to_string(), false) } else { ("спросить Claude".to_string(), false) };
-        #[allow(clippy::type_complexity)]
-        let tiles: [(Go, &str, &str, (String, bool), [u8; 3]); 12] = [
-            (Go::Page(Tab::Timer), "\u{E916}", "Таймер", timer, [0xFF, 0xB3, 0x40]),
-            (Go::Page(Tab::Clip), "\u{E77F}", "Буфер", clips, [0x6F, 0xDB, 0xFF]),
-            (Go::Page(Tab::Notes), "\u{E70B}", "Заметки", notes, [0xFF, 0xD0, 0x60]),
-            (Go::Page(Tab::Shelf), "\u{E8B7}", "Полка", shelf, [0xFF, 0xA0, 0x5A]),
-            (Go::Page(Tab::Inbox), "\u{E8BD}", "Уведомления", inbox, [0x3A, 0x9B, 0xFF]),
-            (Go::Page(Tab::Qr), "\u{ED14}", "QR-код", ("из текста или Wi‑Fi".to_string(), false), [0x4A, 0xE0, 0x6F]),
-            (Go::Page(Tab::Ai), "\u{E99A}", "ИИ", ai, [0xC0, 0x9B, 0xFF]),
-            (Go::Page(Tab::Jarvis), "\u{E720}", "Джарвис", ("голосовой помощник".to_string(), false), [0x9B, 0x99, 0xFF]),
-            (Go::Act("region"), "\u{E7A8}", "Снимок области", ("в буфер и карточкой".to_string(), false), [0x5A, 0xAB, 0xFF]),
-            // музыка: страница плеера доступна и в тишине (на главной карточка плеера только когда играет)
-            (Go::Page(Tab::Music), "\u{E8D6}", "Музыка", music, [0xFF, 0x7A, 0xB6]),
-            (Go::Act("ocr"), "\u{E8D2}", "Текст с экрана", ("выделите — скопирую".to_string(), false), [0xFF, 0xB3, 0x40]),
-            (Go::Act("picker"), "\u{EF3C}", "Пипетка", ("цвет под курсором".to_string(), false), [0xFF, 0x5C, 0x7F]),
-        ];
-        const COLS: usize = 4;
-        const TILE_H: f32 = 72.0;
-        const GAP: f32 = 8.0;
-        let w = (ui.available_width() - GAP * (COLS as f32 - 1.0)) / COLS as f32;
-        let rows = tiles.len().div_ceil(COLS);
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * TILE_H + (rows as f32 - 1.0) * GAP), Sense::hover());
-        let mut pick: Option<usize> = None;
-        for (i, (_, glyph, title, (sub, live), col)) in tiles.iter().enumerate() {
-            let (cx, cy) = ((i % COLS) as f32, (i / COLS) as f32);
-            let r = Rect::from_min_size(area.min + vec2(cx * (w + GAP), cy * (TILE_H + GAP)), vec2(w, TILE_H));
-            let resp = ui.interact(r, ui.id().with(("tool", i)), Sense::click());
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
-            let p = ui.painter();
-            glass_chip(p, r.shrink(down), R_CARD, 0.5 + 0.5 * hov);
-            let tone = Color32::from_rgb(col[0], col[1], col[2]);
-            let ic = pos2(r.left() + 26.0, r.top() + 24.0 - 1.5 * hov);
-            // подложка нейтральная, цвет — у знака и приглушён; при наведении проявляется (раньше — радуга подложек)
-            p.circle_filled(ic, 14.0 + hov, mix_a(rgba(255, 255, 255, 18), rgba(col[0], col[1], col[2], 70), hov));
-            p.text(ic, Align2::CENTER_CENTER, *glyph, FontId::proportional(14.0), mix(mix(tone, fg(), 0.45), tone, hov));
-            let text_w = r.width() - 24.0;
-            p.text(pos2(r.left() + 14.0, r.bottom() - 28.0), Align2::LEFT_CENTER, elide(p, title, semi(14.0), text_w), semi(14.0), fg());
-            let sub = elide(p, sub, FontId::proportional(12.0), text_w);
-            p.text(pos2(r.left() + 14.0, r.bottom() - 12.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.0), if *live { tone } else { mix(dim(), BG, 0.1) });
-            if *live {
-                // «живая» плитка: точка в углу — там сейчас что-то происходит
-                p.circle_filled(pos2(r.right() - 14.0, r.top() + 14.0), 3.5, tone);
-            }
-            if resp.clicked() {
-                pick = Some(i);
-            }
-        }
-        if let Some(i) = pick {
-            match tiles[i].0 {
-                Go::Page(t) => self.tab = t,
-                Go::Act(id) => self.run_action(id, ctx),
-            }
-        }
-    }
-
-    /// Широкая карточка главной, когда ничего не играет — то, что нужно обычному дню за компом:
-    /// новые сообщения (Telegram, Discord…), итог последней игры, иначе быстрый запуск YouTube / Steam / Discord.
+    /// Центральная карточка главной: реальные уведомления (до 3 строк + честный счётчик «ещё N»),
+    /// итог последней игры или компактный быстрый запуск + бесплатные игры (Steam / Epic).
     fn home_feed(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect) {
         let id = ui.id().with("home-feed");
-        let clip = p.with_clip_rect(r.shrink2(vec2(14.0, 0.0)));
-        let caption = |t: &str| clip.text(r.min + vec2(18.0, 12.0), Align2::LEFT_TOP, t, semi(11.0), mix(dim(), BG, 0.15));
-        // 1) новые сообщения — две последние строки
+        let clip = p.with_clip_rect(r.shrink2(vec2(12.0, 0.0)));
+        let caption = |t: &str| clip.text(r.min + vec2(16.0, 11.0), Align2::LEFT_TOP, t, semi(10.5), dim());
+        // 1) новые сообщения — честно показываем до 3 строк + «ещё N», чтобы счётчик не врал
         if self.inbox_unread > 0 && !self.inbox.is_empty() {
-            let resp = ui.interact(r, id, Sense::click()).on_hover_text("Открыть уведомления");
+            let resp = ui.interact(r, id, Sense::click()).on_hover_text("Открыть все уведомления");
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            glass_chip(p, r, R_CARD, 0.6 + 0.4 * hov);
-            caption(&format!("СООБЩЕНИЯ · {}", self.inbox_unread));
+            glass_chip(p, r, R_CARD, 0.8 + 0.3 * hov);
+            let show_n = self.inbox.len().min(3).min(self.inbox_unread.max(1));
+            caption(&format!("УВЕДОМЛЕНИЯ · {}", self.inbox_unread));
+            if self.inbox_unread > show_n {
+                clip.text(pos2(r.right() - 16.0, r.top() + 11.0), Align2::RIGHT_TOP, format!("ещё {} →", self.inbox_unread - show_n), FontId::proportional(10.5), mix(dim(), fg(), 0.35 + 0.4 * hov));
+            }
             let now = chrono::Local::now();
-            for (i, m) in self.inbox.iter().take(self.inbox_unread.min(2)).enumerate() {
-                let y = r.top() + 42.0 + i as f32 * 24.0;
-                let c = Color32::from_rgb(m.color[0], m.color[1], m.color[2]);
-                clip.circle_filled(pos2(r.left() + 22.0, y), 4.0, c);
+            for (i, m) in self.inbox.iter().take(show_n).enumerate() {
+                let y = r.top() + 38.0 + i as f32 * 24.0;
+                let raw_c = Color32::from_rgb(m.color[0], m.color[1], m.color[2]);
+                let dot_c = mix(raw_c, fg(), 0.35);
+                clip.circle_filled(pos2(r.left() + 20.0, y), 3.0, dot_c);
                 let ago = (now - m.at).num_minutes();
                 let when = if ago < 1 { "сейчас".to_string() } else if ago < 60 { format!("{ago} мин") } else { format!("{} ч", ago / 60) };
-                let wr = clip.text(pos2(r.right() - 18.0, y), Align2::RIGHT_CENTER, when, FontId::proportional(12.5), dim());
-                let head = clip.text(pos2(r.left() + 34.0, y), Align2::LEFT_CENTER, short_label(&m.title, 22), semi(14.5), fg());
+                let wr = clip.text(pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, when, FontId::proportional(11.5), dim());
+                let head = clip.text(pos2(r.left() + 31.0, y), Align2::LEFT_CENTER, short_label(&m.title, 20), semi(13.0), fg());
                 let body = m.body.replace(['\n', '\r'], " ");
                 let room = wr.left() - 12.0 - (head.right() + 10.0);
                 if room > 30.0 {
-                    clip.text(pos2(head.right() + 10.0, y), Align2::LEFT_CENTER, elide(p, &body, FontId::proportional(14.0), room), FontId::proportional(14.0), dim());
+                    clip.text(pos2(head.right() + 10.0, y), Align2::LEFT_CENTER, elide(p, &body, FontId::proportional(12.5), room), FontId::proportional(12.5), dim());
                 }
             }
             if resp.clicked() {
@@ -4680,63 +2989,57 @@ impl App {
         if let Some((text, c, _)) = self.last_game.clone().filter(|g| g.2.elapsed() < GAME_RECAP) {
             let resp = ui.interact(r, id, Sense::click()).on_hover_text("Открыть «Игру»");
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            glass_chip(p, r, R_CARD, 0.6 + 0.4 * hov);
+            glass_chip(p, r, R_CARD, 0.8 + 0.3 * hov);
             caption("ПОСЛЕДНЯЯ ИГРА");
-            clip.text(r.min + vec2(18.0, 34.0), Align2::LEFT_TOP, &text, semi(19.0), Color32::from_rgb(c[0], c[1], c[2]));
-            clip.text(r.min + vec2(18.0, 64.0), Align2::LEFT_TOP, "пинг, потери и что мешало — на странице «Игра»", FontId::proportional(13.0), dim());
+            let tone = mix(Color32::from_rgb(c[0], c[1], c[2]), fg(), 0.35);
+            clip.text(r.min + vec2(16.0, 34.0), Align2::LEFT_TOP, &text, semi(18.0), tone);
+            clip.text(r.min + vec2(16.0, 64.0), Align2::LEFT_TOP, "Пинг, потери и нагрузка — во вкладке «Игра»", FontId::proportional(12.5), dim());
             if resp.clicked() {
                 self.tab = Tab::Game;
             }
             return;
         }
-        // 3) быстрый запуск: YouTube всегда, Steam и Discord — если установлены
-        glass_chip(p, r, R_CARD, 0.55);
-        caption("ЗАПУСТИТЬ");
-        // реестр спрашиваем один раз за запуск, а не каждый кадр
+        // 3) быстрый запуск + карточка бесплатной игры справа (если есть)
+        glass_chip(p, r, R_CARD, 0.72);
+        caption("БЫСТРЫЙ ЗАПУСК");
         static HAVE: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
         let (steam, discord) = *HAVE.get_or_init(|| (sys::protocol_installed("steam"), sys::protocol_installed("discord")));
-        let mut items: Vec<(&str, &str, [u8; 3], &str)> = vec![("YouTube", "\u{E714}", [0xFF, 0x4E, 0x45], "https://www.youtube.com")];
+        let mut items: Vec<(&str, &str, &str)> = vec![("YouTube", "\u{E714}", "https://www.youtube.com")];
         if steam {
-            items.push(("Steam", "\u{E7FC}", [0x9A, 0xB8, 0xD8], "steam://open/main"));
+            items.push(("Steam", "\u{E7FC}", "steam://open/main"));
         }
         if discord {
-            items.push(("Discord", "\u{E8BD}", [0x8E, 0x98, 0xFF], "discord://"));
+            items.push(("Discord", "\u{E8BD}", "discord://"));
         }
-        let w = 128.0;
+        let has_free = self.freebies.first().is_some();
+        let w = if has_free { 126.0 } else { (r.width() - 28.0 - 8.0 * (items.len() - 1) as f32) / items.len() as f32 };
         let mut open: Option<&str> = None;
-        for (i, (name, glyph, col, target)) in items.iter().enumerate() {
-            let b = Rect::from_min_size(pos2(r.left() + 14.0 + i as f32 * (w + 10.0), r.top() + 36.0), vec2(w, 50.0));
+        for (i, (name, glyph, target)) in items.iter().enumerate() {
+            let b = Rect::from_min_size(pos2(r.left() + 14.0 + i as f32 * (w + 8.0), r.top() + 34.0), vec2(w, 50.0));
             let resp = ui.interact(b, id.with(i), Sense::click()).on_hover_text(format!("Открыть {name}"));
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            glass_chip(p, b, R_ROW, 0.3 + 0.7 * hov);
-            let tone = Color32::from_rgb(col[0], col[1], col[2]);
-            p.text(pos2(b.left() + 22.0, b.center().y), Align2::CENTER_CENTER, *glyph, FontId::proportional(18.0), mix(mix(tone, fg(), 0.3), tone, hov));
-            p.text(pos2(b.left() + 42.0, b.center().y), Align2::LEFT_CENTER, *name, semi(15.0), fg());
+            glass_chip(p, b, R_ROW, 0.55 + 0.55 * hov);
+            p.text(pos2(b.left() + 20.0, b.center().y), Align2::CENTER_CENTER, *glyph, FontId::proportional(15.5), mix(dim(), fg(), 0.55 + 0.45 * hov));
+            p.text(pos2(b.left() + 38.0, b.center().y), Align2::LEFT_CENTER, *name, semi(13.5), fg());
             if resp.clicked() {
                 open = Some(target);
             }
         }
-        // справа — раздача: бесплатная игра в Steam (первой) или Epic, щелчок открывает магазин
         let mut open_free: Option<String> = None;
-        let x0 = r.left() + 14.0 + items.len() as f32 * (w + 10.0);
-        if let Some(g) = self.freebies.first().filter(|_| r.right() - 14.0 - x0 >= 170.0) {
-            let b = Rect::from_min_max(pos2(x0, r.top() + 36.0), pos2(r.right() - 14.0, r.top() + 86.0));
+        let x0 = r.left() + 14.0 + items.len() as f32 * (w + 8.0);
+        if let Some(g) = self.freebies.first().filter(|_| r.right() - 14.0 - x0 >= 165.0) {
+            let b = Rect::from_min_max(pos2(x0, r.top() + 34.0), pos2(r.right() - 14.0, r.top() + 84.0));
             let others: Vec<String> = self.freebies.iter().skip(1).map(|o| format!("{} — {}", o.title, o.store_name())).collect();
             let tip = if others.is_empty() { format!("Забрать в {}: игра останется навсегда", g.store_name()) } else { format!("Забрать в {}. Ещё бесплатно: {}", g.store_name(), others.join(", ")) };
             let resp = ui.interact(b, id.with("free"), Sense::click()).on_hover_text(tip);
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            let tone = match g.store {
-                free::Store::Steam => Color32::from_rgb(0x66, 0xC0, 0xF4),
-                free::Store::Epic => Color32::from_rgb(0xE8, 0xE4, 0xDC),
-            };
-            glass_chip(p, b, R_ROW, 0.45 + 0.6 * hov);
-            p.rect_filled(b, Rounding::same(R_ROW), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (16.0 + 14.0 * hov) as u8));
+            glass_chip(p, b, R_ROW, 0.72 + 0.45 * hov);
             let left = free::left_text(g.ends, chrono::Utc::now());
             let more = if self.freebies.len() > 1 { format!(" · +{}", self.freebies.len() - 1) } else { String::new() };
-            let head = if left.is_empty() { format!("БЕСПЛАТНО · {}{more}", g.store_name()) } else { format!("БЕСПЛАТНО · {} · {left}{more}", g.store_name()) };
-            let inner = b.width() - 28.0;
-            p.text(pos2(b.left() + 14.0, b.top() + 15.0), Align2::LEFT_CENTER, elide(p, &head, semi(10.5), inner), semi(10.5), tone);
-            p.text(pos2(b.left() + 14.0, b.top() + 33.0), Align2::LEFT_CENTER, elide(p, &g.title, semi(15.0), inner), semi(15.0), fg());
+            let head = if left.is_empty() { format!("РАЗДАЧА · {}{more}", g.store_name()) } else { format!("РАЗДАЧА · {} · {left}{more}", g.store_name()) };
+            let inner = b.width() - 24.0;
+            p.text(pos2(b.left() + 12.0, b.top() + 15.0), Align2::LEFT_CENTER, elide(p, &head, semi(10.0), inner), semi(10.0), mix(dim(), accent(), 0.65));
+            p.text(pos2(b.left() + 12.0, b.top() + 33.0), Align2::LEFT_CENTER, elide(p, &g.title, semi(13.5), inner), semi(13.5), fg());
             if resp.clicked() {
                 open_free = Some(match (g.store.clone(), g.appid) {
                     (free::Store::Steam, Some(id)) if steam => format!("steam://store/{id}"),
@@ -4754,169 +3057,104 @@ impl App {
         }
     }
 
-    /// Карточка «Дальше» на главной: ближайшие напоминания до конца завтрашнего дня и незакрытые дела
-    /// (сначала со сроком сегодня или просроченные). Щелчок открывает «День».
-    #[allow(dead_code)] // «Дальше» с делами — вернётся вместе с SHOW_DAY
-    fn home_agenda(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect) {
-        let resp = ui.interact(r, ui.id().with("home-agenda"), Sense::click()).on_hover_text("Открыть «День»");
-        let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-        glass_chip(p, r, R_CARD, 0.6 + 0.4 * hov);
-        let rows = agenda_rows(&self.cfg.reminders, &self.cfg.todos, chrono::Local::now().naive_local(), 3);
-        let clip = p.with_clip_rect(r.shrink2(vec2(14.0, 0.0)));
-        clip.text(r.min + vec2(18.0, 12.0), Align2::LEFT_TOP, "ДАЛЬШЕ", semi(11.0), mix(dim(), BG, 0.15));
-        if rows.is_empty() {
-            clip.text(r.min + vec2(18.0, 34.0), Align2::LEFT_TOP, "День свободен", semi(19.0), fg());
-            clip.text(r.min + vec2(18.0, 64.0), Align2::LEFT_TOP, "Напишите в поиске «напомни 18:30 …» или «дело …»", FontId::proportional(13.0), dim());
-        } else {
-            // время — отдельной колонкой одной ширины, текст — крупно и ровно
-            let col = rows.iter().map(|(w, _, _)| p.layout_no_wrap(w.clone(), semi(14.0), fg()).size().x).fold(44.0f32, f32::max);
-            for (i, (when, text, soon)) in rows.iter().enumerate() {
-                let y = r.top() + 42.0 + i as f32 * 22.0;
-                clip.text(pos2(r.left() + 18.0, y), Align2::LEFT_CENTER, when, semi(14.0), if *soon { accent() } else { mix(dim(), fg(), 0.3) });
-                let x = r.left() + 18.0 + col + 14.0;
-                let t = elide(p, text, FontId::proportional(14.5), r.right() - 16.0 - x);
-                clip.text(pos2(x, y), Align2::LEFT_CENTER, t, FontId::proportional(14.5), fg());
-            }
-        }
-        if resp.clicked() {
-            self.tab = Tab::Calendar;
-        }
-    }
-
-    /// Живая карточка главной (вместо колец процессора и памяти): идущий таймер, новое сообщение или
-    /// дела на сегодня. Ничего такого нет — возвращает false, и на её месте остаются кольца.
-    fn home_live(&mut self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect) -> bool {
-        let (glyph, color, title, sub, go): (&str, Color32, String, String, Tab) = if let Some(end) = self.timer_end {
-            let what = if self.focus.is_some_and(|f| f.0) { "Перерыв" } else if self.focus.is_some() { "Фокус" } else { "Таймер" };
-            ("\u{E916}", Color32::from_rgb(0xFF, 0xB3, 0x40), format!("{what} · {}", fmt_left(end)), "открыть таймер".into(), Tab::Timer)
-        } else if self.timer_paused.is_some() {
-            ("\u{E769}", Color32::from_rgb(0xFF, 0xB3, 0x40), "Таймер на паузе".into(), "открыть таймер".into(), Tab::Timer)
-        } else {
-            // сообщения и итог игры показывает широкая карточка (home_feed); дела спрятаны вместе с «Днём»
-            return false;
-        };
-        let resp = ui.interact(r, ui.id().with("home-live"), Sense::click());
-        let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-        glass_chip(p, r, R_CARD, 0.55 + 0.45 * hov);
-        let c = pos2(r.left() + 25.0, r.center().y);
-        p.circle_filled(c, 14.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 46));
-        p.text(c, Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), color);
-        let w = r.right() - 12.0 - (r.left() + 48.0);
-        p.text(pos2(r.left() + 48.0, r.center().y - 8.0), Align2::LEFT_CENTER, elide(p, &title, semi(12.5), w), semi(12.5), fg());
-        p.text(pos2(r.left() + 48.0, r.center().y + 9.0), Align2::LEFT_CENTER, elide(p, &sub, FontId::proportional(11.5), w), FontId::proportional(11.5), dim());
-        if resp.clicked() {
-            self.tab = go;
-        }
-        true
-    }
-
-    /// «Сейчас»: часы, музыка или «Дальше», погода, живая карточка, громкость, быстрые действия, программы.
+    /// «Сейчас»: чистая сводка дня за ПК — время, погода, плеер/уведомления, звук/ПК и быстрые действия.
     fn ui_home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use chrono::Datelike;
-        if self.ctl_at.elapsed() > Duration::from_millis(800) && !ui.input(|i| i.pointer.any_down()) {
+        if (self.vol.is_none() && self.mic.is_none()) || (self.ctl_at.elapsed() > Duration::from_millis(800) && !ui.input(|i| i.pointer.any_down())) {
             self.ctl_at = Instant::now();
             self.vol = sys::volume();
             self.mic = sys::mic_muted();
         }
         let p = ui.painter().clone();
 
-        // ── шапка «Сейчас»: крупное время и погода без карточек — один главный акцент на экране.
-        // Раньше здесь стояли три коробки одинакового веса (часы, музыка, погода), и глазу не за что
-        // было зацепиться; теперь время — самое крупное, погода — вторая, всё остальное ниже.
-        let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
+        // ── шапка: чёткие часы Inter Medium и спокойная погода в тон темы
+        let (hero, _) = ui.allocate_exact_size(vec2(ui.available_width(), 76.0), Sense::hover());
         {
             const DAYS: [&str; 7] = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"];
             const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
             let t = chrono::Local::now();
-            p.text(hero.min + vec2(2.0, -6.0), Align2::LEFT_TOP, t.format("%H:%M").to_string(), light(52.0), fg());
+            p.text(hero.min + vec2(2.0, -4.0), Align2::LEFT_TOP, t.format("%H:%M").to_string(), light(48.0), fg());
             let date = format!("{}, {} {}", DAYS[t.weekday().num_days_from_monday() as usize], t.day(), MONTHS[t.month0() as usize]);
-            let dr = p.text(hero.min + vec2(4.0, 60.0), Align2::LEFT_TOP, date, FontId::proportional(14.0), mix(dim(), fg(), 0.35));
-            // в сезон — сколько осталось до Нового года (или поздравление)
+            let dr = p.text(hero.min + vec2(4.0, 54.0), Align2::LEFT_TOP, date, FontId::proportional(13.0), dim());
             if let Some(ny) = winter::countdown_line(t.date_naive()).filter(|_| !self.cfg.ny_off) {
-                p.text(pos2(dr.right() + 10.0, dr.top()), Align2::LEFT_TOP, format!("❄ {ny}"), FontId::proportional(14.0), Color32::from_rgb(0xFF, 0xD2, 0x6B));
+                p.text(pos2(dr.right() + 10.0, dr.top()), Align2::LEFT_TOP, format!("·  {ny}"), FontId::proportional(13.0), mix(dim(), accent(), 0.45));
             }
-            // погода справа, тем же языком: крупная цифра, под ней одна строка
             let wr = Rect::from_min_max(pos2(hero.right() - 240.0, hero.top()), hero.max);
-            let wresp = ui.interact(wr, ui.id().with("home-weather"), Sense::click());
+            let wresp = ui.interact(wr, ui.id().with("home-weather"), Sense::click()).on_hover_text("Открыть прогноз");
             let whov = ui.ctx().animate_bool_with_time(wresp.id.with("hov"), wresp.hovered(), 0.12);
             match &self.weather {
                 Some(w) => {
                     let (icon, text) = weather::describe(w.code);
-                    p.text(pos2(hero.right() - 2.0, hero.top() + 2.0), Align2::RIGHT_TOP, format!("{icon}  {}", weather::deg(w.temp)), light(36.0), fg());
+                    p.text(pos2(hero.right() - 2.0, hero.top() + 4.0), Align2::RIGHT_TOP, format!("{icon}  {}", weather::deg(w.temp)), light(34.0), fg());
                     let city_hour = {
                         use chrono::Timelike;
                         (chrono::Utc::now().naive_utc() + chrono::Duration::seconds(w.utc_offset as i64)).hour()
                     };
-                    // дождь скоро — важнее описания
                     let (line, col) = match rain_soon(&w.hours, city_hour) {
-                        Some((pct, snow)) => (format!("{} ~{pct}% в ближ. час", if snow { "❄ снег" } else { "☂ дождь" }), Color32::from_rgb(0x8F, 0xCB, 0xFF)),
-                        None => (text.to_string(), mix(dim(), fg(), 0.35 + 0.5 * whov)),
+                        Some((pct, snow)) => (format!("{} ~{pct}% в ближ. час", if snow { "снег" } else { "дождь" }), mix(dim(), fg(), 0.35 + 0.45 * whov)),
+                        None => (text.to_string(), mix(dim(), fg(), 0.25 + 0.5 * whov)),
                     };
-                    p.text(pos2(hero.right() - 2.0, hero.top() + 60.0), Align2::RIGHT_TOP, line, FontId::proportional(14.0), col);
+                    p.text(pos2(hero.right() - 2.0, hero.top() + 54.0), Align2::RIGHT_TOP, line, FontId::proportional(13.0), col);
                 }
                 None => {
                     let city_set = self.cfg.lat.is_some();
                     let (head, _) = weather::empty_text(city_set, self.weather_err.as_deref());
-                    p.text(pos2(hero.right() - 2.0, hero.top() + 14.0), Align2::RIGHT_TOP, "Погода", semi(16.0), fg());
-                    p.text(pos2(hero.right() - 2.0, hero.top() + 40.0), Align2::RIGHT_TOP, if city_set { head } else { "укажите город" }, FontId::proportional(13.0), dim());
+                    p.text(pos2(hero.right() - 2.0, hero.top() + 14.0), Align2::RIGHT_TOP, "Погода", semi(15.0), fg());
+                    p.text(pos2(hero.right() - 2.0, hero.top() + 38.0), Align2::RIGHT_TOP, if city_set { head } else { "укажите город" }, FontId::proportional(12.5), dim());
                 }
             }
             if wresp.clicked() {
                 self.tab = if self.weather.is_some() { Tab::Weather } else { Tab::Settings };
             }
         }
-        ui.add_space(4.0);
-        // широкая карточка: плеер или «Дальше» — во всю ширину, крупным шрифтом
-        let (music_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 100.0), Sense::hover());
-
-        // средняя карточка по ситуации: есть плеер (Spotify, браузер…) — плеер, иначе «Дальше».
-        // Просто звук (голос в Discord, игра) плеер не включает: раньше карточка показывала пустую
-        // нотку или «Играет звук», а «Дальше» было полезнее. Плеер стабилен — мигать нечему.
+        ui.add_space(6.0);
+        // ── центральная карточка: плеер или уведомления / быстрый запуск
+        let feed_h = if self.media_now.is_none() && self.inbox_unread > 0 && !self.inbox.is_empty() { 108.0 } else { 98.0 };
+        let (music_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), feed_h), Sense::hover());
         if self.media_now.is_none() {
             self.home_feed(ui, &p, music_r);
         } else {
-        glass_chip(&p, music_r, R_CARD, 0.6);
-        let art = Rect::from_min_size(music_r.min + vec2(12.0, 12.0), vec2(76.0, 76.0));
-        match &self.thumb {
-            Some(t) => rounded_image(&p, t, art, 14.0),
-            None => match &self.media_now {
-                Some(m) => art_placeholder(&p, art, 14.0, &m.title, 26.0),
-                None => {
-                    p.rect_filled(art, Rounding::same(14.0), tint(20));
-                    p.text(art.center(), Align2::CENTER_CENTER, "\u{E8D6}", FontId::proportional(24.0), dim());
-                }
-            },
-        }
-        if ui.interact(art, ui.id().with("home-art"), Sense::click()).on_hover_text("Открыть страницу музыки").clicked() {
-            self.tab = Tab::Music;
-        }
-        let x = art.right() + 14.0;
-        match self.media_now.clone() {
-            Some(m) => {
+            glass_chip(&p, music_r, R_CARD, 0.8);
+            let art = Rect::from_min_size(music_r.min + vec2(12.0, 11.0), vec2(76.0, 76.0));
+            match &self.thumb {
+                Some(t) => rounded_image(&p, t, art, 12.0),
+                None => match &self.media_now {
+                    Some(m) => art_placeholder(&p, art, 12.0, &m.title, 26.0),
+                    None => {
+                        p.rect_filled(art, Rounding::same(12.0), tint(20));
+                        p.text(art.center(), Align2::CENTER_CENTER, "\u{E8D6}", FontId::proportional(24.0), dim());
+                    }
+                },
+            }
+            if ui.interact(art, ui.id().with("home-art"), Sense::click()).on_hover_text("Открыть плеер").clicked() {
+                self.tab = Tab::Music;
+            }
+            let x = art.right() + 14.0;
+            if let Some(m) = self.media_now.clone() {
                 let text = p.with_clip_rect(Rect::from_min_max(pos2(x, music_r.top()), pos2(music_r.right() - 12.0, music_r.bottom())));
                 let at = if m.playing { m.pos + m.at.elapsed().as_secs_f64() } else { m.pos };
                 let lyric = self.lyrics.iter().rev().find(|l| l.0 <= at).map(|l| l.1.clone());
-                text.text(pos2(x, music_r.top() + 12.0), Align2::LEFT_TOP, elide(&text, &m.title, semi(17.0), music_r.right() - 26.0 - x), semi(17.0), fg());
+                text.text(pos2(x, music_r.top() + 12.0), Align2::LEFT_TOP, elide(&text, &m.title, semi(16.0), music_r.right() - 26.0 - x), semi(16.0), fg());
                 match lyric {
-                    Some(line) => text.text(pos2(x, music_r.top() + 36.0), Align2::LEFT_TOP, line, FontId::proportional(13.5), accent()),
-                    None => text.text(pos2(x, music_r.top() + 36.0), Align2::LEFT_TOP, &m.artist, FontId::proportional(13.5), dim()),
+                    Some(line) => text.text(pos2(x, music_r.top() + 34.0), Align2::LEFT_TOP, elide(&text, &line, FontId::proportional(13.0), music_r.right() - 26.0 - x), FontId::proportional(13.0), accent()),
+                    None => text.text(pos2(x, music_r.top() + 34.0), Align2::LEFT_TOP, elide(&text, &m.artist, FontId::proportional(13.0), music_r.right() - 26.0 - x), FontId::proportional(13.0), dim()),
                 };
                 if m.dur > 0.0 {
-                    let accent = self.album.map_or(fg(), |c| Color32::from_rgb(c[0], c[1], c[2]));
-                    let track = Rect::from_min_max(pos2(x, music_r.top() + 62.0), pos2(music_r.right() - 16.0, music_r.top() + 65.0));
-                    p.rect_filled(track, Rounding::same(2.0), rgba(255, 255, 255, 0x2A));
+                    let bar_c = self.album.map_or(accent(), |c| mix(Color32::from_rgb(c[0], c[1], c[2]), fg(), 0.25));
+                    let track = Rect::from_min_max(pos2(x, music_r.top() + 59.0), pos2(music_r.right() - 16.0, music_r.top() + 62.0));
+                    p.rect_filled(track, Rounding::same(2.0), rgba(255, 255, 255, 32));
                     let done = Rect::from_min_max(track.min, pos2(track.left() + track.width() * media::track_frac(at, 0.0, m.dur, false), track.bottom()));
-                    p.rect_filled(done, Rounding::same(2.0), accent);
+                    p.rect_filled(done, Rounding::same(2.0), bar_c);
                 }
                 let mid = (x + music_r.right() - 14.0) / 2.0;
                 for (k, (glyph, cmd)) in [("\u{E892}", 0), (if m.playing { "\u{E769}" } else { "\u{E768}" }, 1), ("\u{E893}", 2)].into_iter().enumerate() {
-                    let hit = Rect::from_center_size(pos2(mid + (k as f32 - 1.0) * 42.0, music_r.bottom() - 20.0), vec2(30.0, 28.0));
+                    let hit = Rect::from_center_size(pos2(mid + (k as f32 - 1.0) * 42.0, music_r.bottom() - 19.0), vec2(30.0, 26.0));
                     let resp = ui.interact(hit, ui.id().with(("media", k)), Sense::click());
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
                     if hov > 0.0 {
-                        p.circle_filled(hit.center(), 14.0, rgba(255, 255, 255, (30.0 * hov) as u8));
+                        p.circle_filled(hit.center(), 13.0, rgba(255, 255, 255, (26.0 * hov) as u8));
                     }
-                    p.text(hit.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(if cmd == 1 { 16.0 } else { 13.0 }), fg());
+                    p.text(hit.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(if cmd == 1 { 15.0 } else { 12.5 }), fg());
                     if resp.clicked() {
                         let _ = self.media_tx.send(match cmd {
                             0 => media::Cmd::Prev,
@@ -4926,88 +3164,81 @@ impl App {
                     }
                 }
             }
-            None => {
-                if self.sound_on() {
-                    p.text(pos2(x, music_r.top() + 16.0), Align2::LEFT_TOP, "Играет звук", semi(14.0), fg());
-                    let strip = Rect::from_min_max(pos2(x, music_r.top() + 38.0), pos2(music_r.right() - 16.0, music_r.bottom() - 14.0));
-                    spectrum(&p, strip, &self.bars, accent(), 0.8, 1.0);
-                }
-            }
         }
-        }
-
-
-        // ── состояние компьютера: два кольца, громкость и микрофон
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
-        let cell = |k: f32, span: f32| {
+        ui.add_space(8.0);
+        // ── телеметрия и звук: 4 ровные карточки в единой строгой палитре
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+        let cell = |k: f32| {
             let w = (row.width() - 24.0) / 4.0;
-            Rect::from_min_size(pos2(row.left() + k * (w + 8.0), row.top()), vec2(w * span + 8.0 * (span - 1.0), row.height()))
+            Rect::from_min_size(pos2(row.left() + k * (w + 8.0), row.top()), vec2(w, row.height()))
         };
         let mem = if self.stats.mem_total > 0.0 { (self.stats.mem_used / self.stats.mem_total) as f32 } else { 0.0 };
-        // живое (таймер, новое сообщение, дела на сегодня) — на месте колец процессора и памяти
-        let live_shown = self.home_live(ui, &p, cell(0.0, 2.0));
-        let gauges = if live_shown { Vec::new() } else { vec![("Процессор", self.stats.cpu, format!("{:.0}%", self.stats.cpu * 100.0)), ("Память", mem, format!("{:.1} ГБ", self.stats.mem_used))] };
+        let gauges = [
+            ("CPU", self.stats.cpu, format!("{:.0}%", self.stats.cpu * 100.0)),
+            ("Память", mem, format!("{:.1} ГБ", self.stats.mem_used)),
+        ];
         for (k, (name, frac, value)) in gauges.into_iter().enumerate() {
-            let r = cell(k as f32, 1.0);
-            let resp = ui.interact(r, ui.id().with(("gauge", k)), Sense::click());
+            let r = cell(k as f32);
+            let resp = ui.interact(r, ui.id().with(("gauge", k)), Sense::click()).on_hover_text("Открыть монитор системы");
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            glass_chip(&p, r, R_CARD, 0.5 + 0.5 * hov);
+            glass_chip(&p, r, R_CARD, 0.72 + 0.45 * hov);
             let c = pos2(r.left() + 26.0, r.center().y);
-            let shown = ui.ctx().animate_value_with_time(resp.id.with("v"), frac.clamp(0.0, 1.0), 0.5);
-            let color = if shown > 0.9 { Color32::from_rgb(0xFF, 0x6B, 0x6B) } else if k == 0 { data2() } else { accent() };
-            p.circle_stroke(c, 13.0, Stroke::new(3.5_f32, rgba(255, 255, 255, 26)));
-            let steps = (shown * 40.0).ceil().max(1.0) as usize;
+            let shown = ui.ctx().animate_value_with_time(resp.id.with("v"), frac.clamp(0.0, 1.0), 0.45);
+            let color = if shown > 0.9 { Color32::from_rgb(0xE8, 0x6B, 0x6B) } else if k == 0 { data2() } else { accent() };
+            p.circle_stroke(c, 12.5, Stroke::new(3.0_f32, rgba(255, 255, 255, 24)));
+            let steps = (shown * 36.0).ceil().max(1.0) as usize;
             let arc: Vec<Pos2> = (0..=steps)
                 .map(|s| {
                     let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * shown * s as f32 / steps as f32;
-                    c + vec2(a.cos(), a.sin()) * 13.0
+                    c + vec2(a.cos(), a.sin()) * 12.5
                 })
                 .collect();
-            p.add(egui::Shape::line(arc, Stroke::new(3.5_f32, color)));
-            p.text(pos2(r.left() + 50.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, semi(12.5), fg());
-            p.text(pos2(r.left() + 50.0, r.center().y + 9.0), Align2::LEFT_CENTER, value, FontId::proportional(11.5), dim());
+            p.add(egui::Shape::line(arc, Stroke::new(3.0_f32, color)));
+            p.text(pos2(r.left() + 48.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, semi(12.0), fg());
+            p.text(pos2(r.left() + 48.0, r.center().y + 9.0), Align2::LEFT_CENTER, value, FontId::proportional(11.5), dim());
             if resp.clicked() {
                 self.tab = Tab::System;
             }
         }
         {
-            let r = cell(2.0, 1.0);
-            glass_chip(&p, r, R_CARD, 0.5);
+            let r = cell(2.0);
+            glass_chip(&p, r, R_CARD, 0.72);
             match self.vol {
                 Some((level, muted)) => {
-                    let icon = Rect::from_center_size(pos2(r.left() + 24.0, r.center().y), vec2(30.0, 30.0));
+                    let icon = Rect::from_center_size(pos2(r.left() + 23.0, r.center().y), vec2(28.0, 28.0));
                     let resp = ui.interact(icon, ui.id().with("home-mute"), Sense::click()).on_hover_text(if muted { "Включить звук" } else { "Выключить звук" });
-                    p.text(icon.center(), Align2::CENTER_CENTER, if muted { "\u{E74F}" } else { "\u{E767}" }, FontId::proportional(17.0), if muted { dim() } else { accent() });
+                    p.text(icon.center(), Align2::CENTER_CENTER, if muted { "\u{E74F}" } else { "\u{E767}" }, FontId::proportional(15.5), if muted { dim() } else { fg() });
                     if resp.clicked() {
                         sys::set_mute(!muted);
                         self.vol = Some((level, !muted));
                     }
-                    p.text(pos2(r.left() + 46.0, r.center().y - 8.0), Align2::LEFT_CENTER, "Громкость", semi(12.5), fg());
-                    p.text(pos2(r.right() - 13.0, r.center().y - 8.0), Align2::RIGHT_CENTER, format!("{:.0}%", level * 100.0), FontId::proportional(11.5), dim());
+                    p.text(pos2(r.left() + 44.0, r.center().y - 8.0), Align2::LEFT_CENTER, "Звук", semi(12.0), fg());
+                    p.text(pos2(r.right() - 12.0, r.center().y - 8.0), Align2::RIGHT_CENTER, format!("{:.0}%", level * 100.0), FontId::proportional(11.0), dim());
                     let mut v = level;
-                    let track = Rect::from_min_max(pos2(r.left() + 46.0, r.center().y + 3.0), pos2(r.right() - 13.0, r.center().y + 15.0));
+                    let track = Rect::from_min_max(pos2(r.left() + 44.0, r.center().y + 4.0), pos2(r.right() - 12.0, r.center().y + 15.0));
                     if slim_slider(ui, ui.id().with("home-vol"), track, &mut v, accent(), muted) {
                         sys::set_volume(v);
                         self.vol = Some((v, muted));
                     }
                 }
                 None => {
-                    p.text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, "Звука нет", semi(12.5), dim());
+                    p.text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, "Звука нет", semi(12.0), dim());
                 }
             }
         }
         {
-            let r = cell(3.0, 1.0);
-            let resp = ui.interact(r, ui.id().with("home-mic"), Sense::click());
+            let r = cell(3.0);
+            let resp = ui.interact(r, ui.id().with("home-mic"), Sense::click()).on_hover_text("Включить / выключить микрофон");
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            glass_chip(&p, r, R_CARD, 0.5 + 0.5 * hov);
-            let (state, color) = match self.mic {
-                Some(true) => ("выключен", Color32::from_rgb(0xFF, 0x6B, 0x6B)),
-                Some(false) => ("включён", Color32::from_rgb(0x7B, 0xE0, 0x9A)),
+            glass_chip(&p, r, R_CARD, 0.72 + 0.45 * hov);
+            let (state, dot) = match self.mic {
+                Some(true) => ("выключен", Color32::from_rgb(0xE8, 0x6B, 0x6B)),
+                Some(false) => ("включён", Color32::from_rgb(0x76, 0xCE, 0x9C)),
                 None => ("не найден", dim()),
             };
-            p.text(pos2(r.left() + 24.0, r.center().y), Align2::CENTER_CENTER, "\u{E720}", FontId::proportional(17.0), color);
-            p.text(pos2(r.left() + 46.0, r.center().y - 8.0), Align2::LEFT_CENTER, "Микрофон", semi(12.5), fg());
+            p.text(pos2(r.left() + 24.0, r.center().y), Align2::CENTER_CENTER, if self.mic == Some(true) { "\u{EC54}" } else { "\u{E720}" }, FontId::proportional(15.5), if self.mic == Some(true) { dim() } else { fg() });
+            p.circle_filled(pos2(r.left() + 34.0, r.center().y - 9.0), 3.0, dot);
+            p.text(pos2(r.left() + 46.0, r.center().y - 8.0), Align2::LEFT_CENTER, "Микрофон", semi(12.0), fg());
             p.text(pos2(r.left() + 46.0, r.center().y + 9.0), Align2::LEFT_CENTER, state, FontId::proportional(11.5), dim());
             if resp.clicked() {
                 if let Some(m) = self.mic {
@@ -5016,232 +3247,81 @@ impl App {
                 }
             }
         }
-
-        // ── быстрые действия одной ровной строкой
-        // QR-код и пипетка живут в «Инструментах» (раньше были и тут — двойной ряд одного и того же);
-        // в конце ряда — «Все»: переход к остальным инструментам
-        // под обычный день за компом: снимки, звук, игра, монитор, поиск. Распознавание текста,
-        // «чистый текст» и напоминания убраны — это инструменты для работы, а не для YouTube и игр
-        const ACTIONS: [(&str, &str, &str, [u8; 3]); 6] = [
-            ("region", "\u{E7A8}", "Снимок области", [0x5A, 0xAB, 0xFF]),
-            ("full", "\u{E740}", "Весь экран", [0x9B, 0x99, 0xFF]),
-            ("mixer", "\u{E767}", "Звук программ", [0x6F, 0xDB, 0xFF]),
-            ("game", "\u{E7FC}", "Игра: пинг и сеть", [0x7B, 0xE0, 0x9A]),
-            ("monitor", "\u{E9D9}", "Монитор: что грузит ПК", [0xFF, 0xB3, 0x40]),
-            ("command", "\u{E721}", "Поиск и запуск программ", [0xB8, 0xB8, 0xC4]),
+        ui.add_space(8.0);
+        // ── единый ряд полезных ПК-действий: ровные плашки на всю ширину, без висячих кружков
+        const ACTIONS: [(&str, &str, &str); 5] = [
+            ("region", "\u{E7A8}", "Снимок"),
+            ("mixer", "\u{E9E9}", "Микшер"),
+            ("game", "\u{E7FC}", "Пинг"),
+            ("clip", "\u{E77F}", "Буфер"),
+            ("dnd", "\u{E708}", "Не бесп."),
         ];
+        let (act_row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+        let gap = 8.0;
+        let aw = (act_row.width() - gap * (ACTIONS.len() - 1) as f32) / ACTIONS.len() as f32;
         let mut act = "";
-        let (mut hide, mut restore) = (None, false);
-        let ids = ACTIONS.map(|a| a.0);
-        let shown = visible_actions(&ids, &self.cfg.hidden_actions);
-        let has_hidden = shown.len() < ACTIONS.len();
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-
-        let step = row.width() / (shown.len() + has_hidden as usize) as f32;
-        for (slot, &i) in shown.iter().enumerate() {
-            let (id, glyph, label, col) = &ACTIONS[i];
-            let r = Rect::from_min_size(pos2(row.left() + step * slot as f32, row.top()), vec2(step, row.height()));
-            let resp = ui.interact(r, ui.id().with(("act", *id)), Sense::click()).on_hover_text(format!("{label}
-{} · правый щелчок — скрыть", match *id {
-                "region" => "Выделите часть экрана — снимок попадёт в буфер",
-                "full" => "Снимок всего экрана: файл в «Изображения\\Островок» и копия в буфере",
-                "ocr" => "Выделите область — текст с неё скопируется",
-                "qr" => "QR-код из текста или ссылки в буфере",
-                "picker" => "Цвет точки под курсором, через 3 секунды",
-                "cleantext" => "Убрать оформление у текста в буфере",
-                "mixer" => "Громкость каждой программы отдельно",
-                "game" => "Пинг до интернета и роутера, что мешает играть",
-                "monitor" => "Процессор, память и программы, которые грузят компьютер",
-                _ => "Найти и запустить программу, посчитать, перевести",
-            }));
-            if resp.secondary_clicked() {
-                hide = Some(*id);
-            }
+        for (i, (id, glyph, label)) in ACTIONS.iter().enumerate() {
+            let r = Rect::from_min_size(pos2(act_row.left() + i as f32 * (aw + gap), act_row.top()), vec2(aw, act_row.height()));
+            let is_on = *id == "dnd" && self.cfg.dnd;
+            let resp = ui.interact(r, ui.id().with(("act", *id)), Sense::click());
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
-            let at = pos2(r.center().x, r.center().y - 1.5 * hov + 1.5 * down);
-            let tone = Color32::from_rgb(col[0], col[1], col[2]);
-            p.circle_filled(at, 18.0 + 1.5 * hov - 1.5 * down, mix_a(rgba(255, 255, 255, 18), rgba(col[0], col[1], col[2], 70), hov));
-            p.text(at, Align2::CENTER_CENTER, *glyph, FontId::proportional(16.0), mix(mix(tone, fg(), 0.45), tone, hov));
+            glass_chip(&p, r, R_ROW, if is_on { 1.15 } else { 0.62 + 0.55 * hov });
+            let tc = if is_on { accent() } else { mix(dim(), fg(), 0.55 + 0.45 * hov) };
+            let tw = p.layout_no_wrap((*label).to_string(), semi(12.0), tc).size().x;
+            let start_x = r.center().x - (tw + 19.0) * 0.5;
+            p.text(pos2(start_x + 7.0, r.center().y), Align2::CENTER_CENTER, *glyph, FontId::proportional(13.0), tc);
+            p.text(pos2(start_x + 20.0, r.center().y), Align2::LEFT_CENTER, *label, semi(12.0), if is_on { fg() } else { tc });
             if resp.clicked() {
                 act = id;
             }
         }
-        // «+» в конце ряда: возвращает последнее скрытое, в подсказке — весь список
-        if has_hidden {
-            let r = Rect::from_min_size(pos2(row.left() + step * shown.len() as f32, row.top()), vec2(step, row.height()));
-            let names: Vec<&str> = self.cfg.hidden_actions.iter().filter_map(|h| ACTIONS.iter().find(|a| a.0 == h).map(|a| a.2)).collect();
-            let resp = ui.interact(r, ui.id().with("act-restore"), Sense::click()).on_hover_text(format!("Скрыто: {}\nЩелчок — вернуть «{}»", names.join(", "), names.last().copied().unwrap_or("")));
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            let at = pos2(r.center().x, r.center().y - 1.5 * hov);
-            p.circle_stroke(at, 17.0 + 1.5 * hov, Stroke::new(1.2_f32, rgba(255, 255, 255, (60.0 + 80.0 * hov) as u8)));
-            p.text(at, Align2::CENTER_CENTER, "\u{E710}", FontId::proportional(14.0), mix(dim(), fg(), hov));
-            restore = resp.clicked();
-        }
-        if let Some(id) = hide {
-            let next = hide_action(&ids, &self.cfg.hidden_actions, id);
-            if next.len() == self.cfg.hidden_actions.len() {
-                self.notify("Последнее действие скрыть нельзя");
-            } else {
-                self.cfg.hidden_actions = next;
-                self.cfg.save();
-                self.notify("Скрыто. Вернуть — кнопкой «+» в конце ряда");
-            }
-        }
-        if restore {
-            // старые неизвестные записи снимаем заодно, пока не вернём настоящее действие
-            while let Some(h) = self.cfg.hidden_actions.pop() {
-                if ids.contains(&h.as_str()) {
-                    break;
-                }
-            }
-            self.cfg.save();
-        }
         match act {
             "" => {}
-            // переходы на страницы — не действия run_action
             "mixer" => self.tab = Tab::Sound,
             "game" => self.tab = Tab::Game,
-            "monitor" => self.tab = Tab::System,
+            "clip" => self.tab = Tab::Clip,
+            "dnd" => {
+                self.cfg.dnd = !self.cfg.dnd;
+                self.cfg.save();
+                self.notify(if self.cfg.dnd { "Режим «Не беспокоить» включён" } else { "Уведомления снова приходят" });
+            }
             _ => self.run_action(act, ctx),
         }
-
-        // любимые приложения с их настоящими значками: щелчок запускает, правый щелчок убирает
-        ui.add_space(2.0);
-        let (mut launch, mut remove, mut add) = (None, None, None);
-        let pin_ctx = ui.ctx().clone();
-        let pin_paths: Vec<String> = self.cfg.apps.iter().map(|a| a.path.clone()).collect();
-        let pin_icons: Vec<_> = pin_paths.iter().map(|p| self.request_icon(&pin_ctx, p)).collect();
-        ui.horizontal(|ui| {
-            for (i, app) in self.cfg.apps.iter().enumerate() {
-                let (r, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
-                let resp = resp.on_hover_text(format!("{} · правый щелчок — убрать", app.name));
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-                let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
-                glass_chip(ui.painter(), r, R_ROW, 0.45 + 0.55 * hov);
-                let icon = &pin_icons[i];
-                let size = 24.0 + 2.0 * hov - 2.0 * down;
-                match icon {
-                    Some(tex) => rounded_image(ui.painter(), tex, Rect::from_center_size(r.center(), vec2(size, size)), 0.0),
-                    None => {
-                        let letter: String = app.name.chars().take(1).collect();
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, letter.to_uppercase(), semi(15.0), fg());
-                    }
-                }
-                if resp.clicked() {
-                    launch = Some(app.path.clone());
-                }
-                if resp.secondary_clicked() {
-                    remove = Some(i);
-                }
-            }
-            match &mut self.app_query {
-                Some(q) => {
-                    let r = ui.add(
-                        egui::TextEdit::singleline(q)
-                            .margin(egui::Margin::symmetric(10.0, 9.0))
-                            .hint_text(RichText::new("Название программы, Enter").color(dim()))
-                            .desired_width(210.0),
-                    );
-                    r.request_focus();
-                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        add = Some(q.trim().to_string());
-                    } else if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        add = Some(String::new());
-                    }
-                }
-                None if self.cfg.apps.len() < 12 => {
-                    let wide = self.cfg.apps.is_empty();
-                    let (r, resp) = ui.allocate_exact_size(vec2(if wide { 210.0 } else { 38.0 }, 38.0), Sense::click());
+        // компактная строка закреплённых приложений (только если пользователь сам их добавил)
+        if !self.cfg.apps.is_empty() {
+            ui.add_space(6.0);
+            let (mut launch, mut remove) = (None, None);
+            let pin_ctx = ui.ctx().clone();
+            let pin_paths: Vec<String> = self.cfg.apps.iter().map(|a| a.path.clone()).collect();
+            let pin_icons: Vec<_> = pin_paths.iter().map(|p| self.request_icon(&pin_ctx, p)).collect();
+            ui.horizontal(|ui| {
+                for (i, app) in self.cfg.apps.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                    let resp = resp.on_hover_text(format!("{} · правый щелчок — убрать", app.name));
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-                    glass_chip(ui.painter(), r, R_ROW, 0.35 + 0.6 * hov);
-                    let label = if wide { "\u{E710}   Закрепить приложение" } else { "\u{E710}" };
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semi(13.0), mix(dim(), fg(), hov));
+                    glass_chip(ui.painter(), r, R_ROW, 0.55 + 0.5 * hov);
+                    match &pin_icons[i] {
+                        Some(tex) => rounded_image(ui.painter(), tex, Rect::from_center_size(r.center(), vec2(20.0, 20.0)), 4.0),
+                        None => {
+                            let letter: String = app.name.chars().take(1).collect();
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, letter.to_uppercase(), semi(13.0), fg());
+                        }
+                    }
                     if resp.clicked() {
-                        self.app_query = Some(String::new());
+                        launch = Some(app.path.clone());
+                    }
+                    if resp.secondary_clicked() {
+                        remove = Some(i);
                     }
                 }
-                None => {}
+            });
+            if let Some(path) = launch {
+                sys::open(&path);
+                self.mode = Mode::Pill;
             }
-        });
-        if let Some(path) = launch {
-            sys::open(&path);
-            self.mode = Mode::Pill;
-        }
-        if let Some(i) = remove {
-            self.cfg.apps.remove(i);
-            self.cfg.save();
-        }
-        if let Some(q) = add {
-            self.app_query = None;
-            if !q.is_empty() {
-                let low = q.to_lowercase();
-                let found = {
-                    let apps = lock(&self.apps);
-                    let mut hits: Vec<&(String, String)> = apps.iter().filter(|a| a.0.to_lowercase().contains(&low)).collect();
-                    hits.sort_by_key(|a| (!a.0.to_lowercase().starts_with(&low), a.0.len()));
-                    hits.first().map(|a| (a.0.clone(), a.1.clone()))
-                };
-                match found {
-                    Some((name, path)) => {
-                        self.cfg.apps.retain(|a| a.path != path);
-                        self.cfg.apps.push(store::PinnedApp { name, path });
-                        self.cfg.save();
-                    }
-                    None => self.notify(&format!("Программа «{q}» не найдена")),
-                }
-            }
-        }
-
-        // ── лента дня: сутки полосой, «сейчас» и сегодняшние напоминания точками (только с напоминаниями)
-        if !SHOW_DAY {
-            return;
-        }
-        ui.add_space(6.0);
-        let (strip, sresp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
-        let now = chrono::Local::now();
-        let midnight = now.date_naive().and_hms_opt(0, 0, 0).and_then(|m| m.and_local_timezone(chrono::Local).earliest()).map_or(now.timestamp() - 43_200, |m| m.timestamp());
-        // в день перевода часов сутки длятся 23 или 25 часов
-        let day_len = now.date_naive().succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(resolve_here).map(|m| m.timestamp() - midnight).filter(|l| *l > 0).unwrap_or(86_400);
-        let mkey = reminders_key(&self.cfg.reminders, midnight, midnight + day_len);
-        if self.marks_occ.as_ref().map(|c| c.0) != Some(mkey) {
-            self.marks_occ = Some((mkey, day_marks(&self.cfg.reminders, midnight, day_len)));
-        }
-        let marks = self.marks_occ.as_ref().map(|c| c.1.clone()).unwrap_or_default();
-        let frac_now = ((now.timestamp() - midnight) as f32 / day_len as f32).clamp(0.0, 1.0);
-        let left_n = marks.iter().filter(|m| m.0 > frac_now).count();
-        let shov = ui.ctx().animate_bool_with_time(sresp.id.with("hov"), sresp.hovered(), 0.12);
-        p.text(pos2(strip.left() + 2.0, strip.center().y), Align2::LEFT_CENTER, "Сегодня", semi(11.5), mix(dim(), fg(), shov));
-        let tail = if left_n > 0 { format!("ещё {}", dela_word(left_n)) } else if marks.is_empty() { "день свободен".into() } else { "всё позади".into() };
-        p.text(pos2(strip.right() - 2.0, strip.center().y), Align2::RIGHT_CENTER, tail, FontId::proportional(11.0), if left_n > 0 { accent() } else { dim() });
-        let track = Rect::from_min_max(pos2(strip.left() + 62.0, strip.center().y - 2.0), pos2(strip.right() - 92.0, strip.center().y + 2.0));
-        if track.width() > 40.0 {
-            p.rect_filled(track, Rounding::same(2.0), rgba(255, 255, 255, (28.0 + 14.0 * shov) as u8));
-            let x_of = |f: f32| track.left() + track.width() * f;
-            let done = Rect::from_min_max(track.min, pos2(x_of(frac_now), track.bottom()));
-            let a = accent();
-            if done.width() > 1.0 { gradient_rrect(&p, done, 2.0, |q| mix_a(Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 40), a, ((q.x - track.left()) / done.width()).clamp(0.0, 1.0))); }
-            for h in [6.0_f32, 12.0, 18.0] {
-                p.circle_filled(pos2(x_of(h / 24.0), track.center().y), 1.2, rgba(255, 255, 255, 70));
-            }
-            let pointer = ui.input(|i| i.pointer.hover_pos());
-            let mut tip: Option<String> = None;
-            for (f, text) in &marks {
-                let c = pos2(x_of(*f), track.center().y);
-                let past = *f <= frac_now;
-                p.circle_filled(c, 4.5, if past { rgba(255, 255, 255, 60) } else { Color32::from_rgb(0xFF, 0x8B, 0x61) });
-                p.circle_stroke(c, 4.5, Stroke::new(1.0_f32, rgba(0, 0, 0, 90)));
-                if pointer.is_some_and(|q| (q - c).length() < 8.0) {
-                    let secs = (*f * 86_400.0).round() as u32;
-                    tip = Some(format!("{:02}:{:02} · {text}", secs / 3600, secs / 60 % 60));
-                }
-            }
-            let nx = x_of(frac_now);
-            p.circle_filled(pos2(nx, track.center().y), 7.0, Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), 50));
-            p.circle_filled(pos2(nx, track.center().y), 3.5, fg());
-            let sresp = sresp.on_hover_text(tip.unwrap_or_else(|| format!("Сейчас {} · щелчок — напоминания", now.format("%H:%M"))));
-            if sresp.clicked() {
-                self.tab = Tab::Remind;
+            if let Some(i) = remove {
+                self.cfg.apps.remove(i);
+                self.cfg.save();
             }
         }
     }
@@ -6123,7 +4203,6 @@ impl App {
             "sleep" | "restart" | "off" => {
                 if armed == Some(act) {
                     self.confirm = None;
-                    store::save_notes(&self.notes);
                     sys::power(act);
                 } else {
                     arm(self, match act {
@@ -6592,261 +4671,6 @@ impl App {
         p.text(pos2(arc.center().x, base + 9.0), Align2::CENTER_CENTER, format!("день {} ч {} мин", len / 60, len % 60), FontId::proportional(11.0), fg());
     }
 
-    /// Инструменты → Таймер: циферблат с остатком, готовые отрезки, своё время и секундомер.
-    fn ui_timer(&mut self, ui: &mut egui::Ui) {
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 156.0), Sense::hover());
-        let p = ui.painter().clone();
-        let c = pos2(area.left() + 80.0, area.center().y);
-        let (secs, frac, running, paused) = timer_view(self.timer_end, self.timer_paused, self.timer_total, Instant::now());
-        let text = fmt_secs(secs);
-        // на паузе циферблат застывает, но не гаснет: кольцо и деления — приглушённым цветом
-        let live = running || paused;
-        let tone = match self.focus {
-            Some((true, _)) => Color32::from_rgb(0x7B, 0xE0, 0x9A), // перерыв — зелёный
-            _ => Color32::from_rgb(0xFF, 0xB3, 0x40),
-        };
-        let tone = if paused { mix(tone, Color32::from_rgb(120, 120, 134), 0.55) } else { tone };
-        // циферблат: 60 делений, каждое пятое длиннее; в работе оставшаяся часть подсвечена
-        for i in 0..60 {
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * i as f32 / 60.0;
-            let dir = vec2(a.cos(), a.sin());
-            let major = i % 5 == 0;
-            let (r0, r1) = if major { (50.0, 57.0) } else { (53.5, 57.0) };
-            let lit = live && (i as f32) < frac * 60.0;
-            let col = if lit { mix(tone, BG, if major { 0.1 } else { 0.45 }) } else { rgba(255, 255, 255, if major { 70 } else { 28 }) };
-            p.line_segment([c + dir * r0, c + dir * r1], Stroke::new(if major { 1.6_f32 } else { 1.0 }, col));
-        }
-        ring(&p, c, 66.0, 7.0, frac, tone);
-        if live && frac > 0.003 {
-            // светящаяся точка на конце дуги
-            let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * frac;
-            let tip = c + vec2(a.cos(), a.sin()) * 66.0;
-            p.circle_filled(tip, 9.0, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 50));
-            p.circle_filled(tip, 5.0, Color32::WHITE);
-        }
-        p.text(c - vec2(0.0, 5.0), Align2::CENTER_CENTER, text, light(30.0), if live { fg() } else { dim() });
-        let sub = match (live, self.focus) {
-            _ if paused => "\u{E769} пауза".to_string(),
-            (true, Some((true, _))) => "перерыв".to_string(),
-            (true, Some((false, _))) => "фокус".to_string(),
-            (true, None) => {
-                let left = self.timer_end.map(|e| e.saturating_duration_since(Instant::now())).unwrap_or_default();
-                let at = chrono::Local::now() + chrono::Duration::from_std(left).unwrap_or_default();
-                format!("до {}", at.format("%H:%M"))
-            }
-            _ => "таймер".to_string(),
-        };
-        p.text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, sub, FontId::proportional(11.5), dim());
-
-        let mut side = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(area.left() + 178.0, area.top() + 4.0), area.max)));
-        let ui = &mut side;
-        let mut start = None;
-        ui.columns(5, |c| {
-            for (i, m) in [1.0, 5.0, 10.0, 25.0, 60.0].into_iter().enumerate() {
-                let w = c[i].available_width();
-                if jelly_sized(&mut c[i], format!("{} мин", fmt_num(m)), Some(vec2(w, 38.0))).clicked() {
-                    start = Some(m);
-                }
-            }
-        });
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Своё время, мин").color(dim()));
-            ui.add(egui::TextEdit::singleline(&mut self.timer_custom).margin(egui::Margin::symmetric(9.0, 7.0)).desired_width(60.0));
-            if jelly(ui, "Старт").clicked() {
-                start = self.timer_custom.trim().replace(',', ".").parse::<f64>().ok();
-            }
-            if live && jelly(ui, "Стоп").clicked() {
-                // остановили посреди рабочего круга — прошедшее время засчитываем, если набралось от 5 минут
-                self.credit_focus();
-                self.timer_end = None;
-                self.timer_paused = None;
-                self.focus = None;
-            }
-            // пауза: остаток запоминаем, таймер останавливаем — пилюля и капля перестают тикать
-            if live && jelly(ui, if paused { "\u{E768}" } else { "\u{E769}" }).on_hover_text(if paused { "Продолжить" } else { "Пауза" }).clicked() {
-                (self.timer_end, self.timer_paused) = pause_toggle(self.timer_end, self.timer_paused, Instant::now());
-                // сон на паузе не в счёт: отметку ставим заново
-                self.timer_clock = sys::sleep_clock();
-            }
-            let label = match self.focus {
-                Some((_, rounds)) => format!("Фокус: круг {}", rounds + 1),
-                None => "Фокус 25/5".to_string(),
-            };
-            if jelly(ui, label).on_hover_text("25 минут работы, 5 минут перерыва — по кругу, пока не остановите").clicked() {
-                if self.focus.is_some() {
-                    // выключатель засчитывает так же, как «Стоп»
-                    self.credit_focus();
-                    self.focus = None;
-                    self.timer_end = None;
-                    self.timer_paused = None;
-                } else {
-                    self.focus = Some((false, 0));
-                    self.start_timer(25.0);
-                }
-            }
-        });
-        if let Some(m) = start {
-            // неверное время не должно сбрасывать идущий фокус или паузу
-            if timer_minutes_ok(m) {
-                self.focus = None;
-                self.start_timer(m);
-            } else {
-                self.notify("Время таймера — от доли минуты до суток");
-            }
-        }
-        ui.add_space(6.0);
-        let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-        glass_chip(ui.painter(), card, R_ROW, 0.5);
-        let run = self.sw_acc + self.sw_start.map_or(Duration::ZERO, |t| t.elapsed());
-        let secs = run.as_secs();
-        ui.painter().text(pos2(card.left() + 16.0, card.center().y), Align2::LEFT_CENTER, "Секундомер", FontId::proportional(13.0), dim());
-        ui.painter().text(pos2(card.left() + 108.0, card.center().y), Align2::LEFT_CENTER, format!("{:02}:{:02}.{}", secs / 60, secs % 60, run.subsec_millis() / 100), semi(18.0), fg());
-        let mut buttons = ui.new_child(egui::UiBuilder::new().max_rect(card.shrink2(vec2(8.0, 7.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        if jelly(&mut buttons, "Сброс").clicked() {
-            self.sw_start = None;
-            self.sw_acc = Duration::ZERO;
-        }
-        if jelly(&mut buttons, if self.sw_start.is_some() { "Пауза" } else { "Пуск" }).clicked() {
-            match self.sw_start.take() {
-                Some(t) => self.sw_acc += t.elapsed(),
-                None => self.sw_start = Some(Instant::now()),
-            }
-        }
-    }
-
-    /// Под календарём: мировые часы — города с местным временем и небом по их времени суток.
-    fn ui_world(&mut self, ui: &mut egui::Ui) {
-        use chrono::Timelike;
-        ui.add_space(8.0);
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-        let utc = chrono::Utc::now().naive_utc();
-        let here = chrono::Local::now().naive_local();
-        let mut x = row.left();
-        let mut remove = None;
-        // таблетки делят ширину поровну (кнопке «+ город» оставляем место, пока городов меньше трёх)
-        let n = self.cfg.world.len().max(1) as f32;
-        let reserve = if self.cfg.world.len() < WORLD_MAX { 118.0 } else { 0.0 };
-        let w = ((row.width() - reserve - 8.0 * (n - 1.0)) / n).clamp(120.0, 210.0);
-        for (i, name) in self.cfg.world.iter().enumerate() {
-            let Some(city) = find_city(name) else { continue };
-            let there = utc + chrono::Duration::minutes(city_offset(city, utc) as i64);
-            let label = world_label(here, there);
-            let r = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
-            let resp = ui.interact(r, ui.id().with(("world", i)), Sense::click()).on_hover_text("Правый щелчок — убрать город");
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-            let p = ui.painter();
-            glass_chip(p, r, R_ROW, 0.4 + 0.4 * hov);
-            // небо по местному часу города (восход и закат условно 7:00 и 19:00)
-            let h = there.hour() as f32 + there.minute() as f32 / 60.0;
-            let (top, low) = sky_colors(day_phase(h, 7.0, 19.0));
-            gradient_rrect(p, r.shrink(1.0), 13.0, |q| mix_a(top, low, ((q.y - r.top()) / r.height()).clamp(0.0, 1.0)));
-            p.text(pos2(r.left() + 12.0, r.top() + 8.0), Align2::LEFT_TOP, city.show, semi(12.0), fg());
-            p.text(pos2(r.left() + 12.0, r.bottom() - 8.0), Align2::LEFT_BOTTOM, label, FontId::proportional(11.0), dim());
-            p.text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, there.format("%H:%M").to_string(), light(20.0), fg());
-            if resp.secondary_clicked() {
-                remove = Some(i);
-            }
-            x += w + 8.0;
-        }
-        if let Some(i) = remove {
-            self.cfg.world.remove(i);
-            self.cfg.save();
-        }
-        // справа — добавить город: кнопка или строка ввода
-        let rest = Rect::from_min_max(pos2(x, row.top()), row.max);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        match &mut self.world_edit {
-            Some(text) => {
-                let r = child.add(egui::TextEdit::singleline(text).hint_text(RichText::new("Город, Enter").color(dim())).margin(egui::Margin::symmetric(9.0, 7.0)).desired_width((rest.width() - 10.0).clamp(80.0, 170.0)));
-                if self.world_focus {
-                    r.request_focus();
-                    self.world_focus = false;
-                }
-                let enter = r.lost_focus() && child.input(|i| i.key_pressed(egui::Key::Enter));
-                let esc = child.input(|i| i.key_pressed(egui::Key::Escape));
-                if enter {
-                    match find_city(text) {
-                        Some(c) if self.cfg.world.iter().any(|w| w == c.show) => self.world_edit = None,
-                        Some(_) if self.cfg.world.len() >= WORLD_MAX => {
-                            self.notify("Не больше трёх городов — уберите один правым щелчком");
-                            self.world_edit = None;
-                        }
-                        Some(c) => {
-                            self.cfg.world.push(c.show.to_string());
-                            self.cfg.save();
-                            self.world_edit = None;
-                        }
-                        None => {
-                            self.notify("Не знаю такой город — попробуйте, например, «Лондон» или «Токио»");
-                            // оставляем поле в фокусе, чтобы поправить опечатку
-                            self.world_focus = true;
-                        }
-                    }
-                } else if esc || (r.lost_focus() && text.trim().is_empty()) {
-                    self.world_edit = None;
-                }
-            }
-            None if self.cfg.world.len() >= WORLD_MAX => {}
-            None => {
-                let hint = if self.cfg.world.is_empty() { "+ мировые часы" } else { "+ город" };
-                if jelly(&mut child, hint).on_hover_text("Добавить город: время, разница и день или ночь там").clicked() {
-                    self.world_edit = Some(String::new());
-                    self.world_focus = true;
-                }
-            }
-        }
-    }
-
-    /// Под таймером: минуты «Фокуса» за неделю столбиками и серия дней подряд.
-    fn ui_focus_week(&mut self, ui: &mut egui::Ui) {
-        use chrono::Datelike;
-        ui.add_space(8.0);
-        let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), 78.0), Sense::hover());
-        let p = ui.painter().clone();
-        glass_chip(&p, card, R_CARD, 0.45);
-        let today = chrono::Local::now().date_naive();
-        let week = week_minutes(&self.cfg.focus_log, today);
-        let streak = focus_streak(&self.cfg.focus_log, today);
-        let tone = Color32::from_rgb(0xFF, 0xB3, 0x40);
-        let total: u32 = week.iter().sum();
-        if total == 0 {
-            p.text(pos2(card.left() + 18.0, card.center().y - 9.0), Align2::LEFT_CENTER, "Неделя фокуса", semi(13.0), fg());
-            p.text(pos2(card.left() + 18.0, card.center().y + 11.0), Align2::LEFT_CENTER, "Запустите «Фокус 25/5» — здесь появится ваша неделя и серия дней", FontId::proportional(11.5), dim());
-            return;
-        }
-        // слева — итоги
-        p.text(pos2(card.left() + 18.0, card.top() + 16.0), Align2::LEFT_TOP, format!("Сегодня {}", fmt_minutes(week[6])), semi(13.5), fg());
-        p.text(pos2(card.left() + 18.0, card.top() + 38.0), Align2::LEFT_TOP, format!("за неделю {}", fmt_minutes(total)), FontId::proportional(11.5), dim());
-        if streak > 1 {
-            p.text(pos2(card.left() + 18.0, card.top() + 54.0), Align2::LEFT_TOP, format!("\u{E945} серия {} {}", streak, count_ru(streak as usize, ["день", "дня", "дней"]).split_once(' ').map_or("", |s| s.1)), FontId::proportional(11.5), tone);
-        }
-        // справа — семь столбиков, сегодня последним
-        const DAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-        let area = Rect::from_min_max(pos2(card.left() + 210.0, card.top() + 10.0), pos2(card.right() - 16.0, card.bottom() - 20.0));
-        let step = area.width() / 7.0;
-        let bw = (step * 0.42).min(22.0);
-        let top = (*week.iter().max().unwrap_or(&0)).max(25) as f32;
-        for (i, m) in week.iter().enumerate() {
-            let cx = area.left() + step * (i as f32 + 0.5);
-            let day = today - chrono::Duration::days(6 - i as i64);
-            let is_today = i == 6;
-            if *m == 0 {
-                p.circle_filled(pos2(cx, area.bottom() - 2.0), 2.0, rgba(255, 255, 255, 28));
-            } else {
-                let h = (area.height() * *m as f32 / top).max(4.0);
-                let r = Rect::from_min_max(pos2(cx - bw / 2.0, area.bottom() - h), pos2(cx + bw / 2.0, area.bottom()));
-                if is_today {
-                    p.rect_filled(r.expand(3.0), Rounding::same(6.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 46));
-                }
-                p.rect_filled(r, Rounding::same(4.0), if is_today { tone } else { mix(tone, BG, 0.45) });
-            }
-            let hit = Rect::from_center_size(pos2(cx, area.center().y), vec2(step, area.height() + 20.0));
-            ui.interact(hit, ui.id().with(("focus-day", i)), Sense::hover()).on_hover_text(format!("{} · {}", DAYS[day.weekday().num_days_from_monday() as usize], fmt_minutes(*m)));
-            p.text(pos2(cx, card.bottom() - 10.0), Align2::CENTER_CENTER, DAYS[day.weekday().num_days_from_monday() as usize], FontId::proportional(10.5), if is_today { fg() } else { dim() });
-        }
-    }
-
     /// Записи → Буфер: история скопированного; для ссылок, цветов, примеров и путей — готовое действие.
     fn ui_clip(&mut self, ui: &mut egui::Ui) {
         if self.clips.is_empty() && self.cfg.pins.is_empty() && self.clip_imgs.is_empty() {
@@ -7042,20 +4866,6 @@ impl App {
         }
     }
 
-    /// Досрочная остановка фокуса: прошедшую работу засчитываем, если набралось от 5 минут.
-    /// Остаток берём и у идущего таймера, и у стоящего на паузе.
-    fn credit_focus(&mut self) {
-        let left = timer_view(self.timer_end, self.timer_paused, self.timer_total, Instant::now()).0 as f32;
-        if let Some(done) = focus_credit(self.timer_total, left, matches!(self.focus, Some((false, _)))) {
-            self.log_focus(done);
-        }
-    }
-
-    fn log_focus(&mut self, min: u32) {
-        add_focus(&mut self.cfg.focus_log, chrono::Local::now().date_naive(), min);
-        self.cfg.save();
-    }
-
     /// Кладёт картинку в историю буфера: повтор переезжает в начало, храним не больше восьми.
     fn push_clip_img(&mut self, ctx: &egui::Context, w: usize, h: usize, px: Vec<u8>) {
         let hash = img_hash(&px);
@@ -7202,20 +5012,10 @@ impl App {
         use chrono::Timelike;
         let city_hour = self.weather.as_ref().map_or(local.hour(), |w| (chrono::Utc::now().naive_utc() + chrono::Duration::seconds(w.utc_offset as i64)).hour());
         // утро: с 6 до 12, один раз за день
-        let today = local.date().format("%Y-%m-%d").to_string();
+        let _today = local.date().format("%Y-%m-%d").to_string();
         // ждём погоду (если город задан) до 11:00 — иначе в сводке не будет дождя; и не тратим сводку,
         // когда карточку всё равно не покажут (игра в окне, висит карточка напоминания) — отложим на минуту
-        let weather_wait = self.cfg.lat.is_some() && self.weather.is_none() && local.hour() < 11;
         let busy = self.game_quiet || self.toast.as_ref().is_some_and(|t| t.glyph == "\u{E823}" && t.until > Instant::now());
-        if SHOW_DAY && (6..12).contains(&local.hour()) && self.cfg.brief_day != today && !weather_wait && !busy {
-            let hours = self.weather.as_ref().map(|w| w.hours.clone()).unwrap_or_default();
-            if let Some(text) = morning_brief(&self.cfg.reminders, &self.cfg.todos, &hours, local, city_hour) {
-                self.show_toast("\u{E706}", [0xFF, 0xC8, 0x5A], "Доброе утро", &text, 10, false);
-            }
-            self.cfg.brief_day = today;
-            self.cfg.save();
-            return;
-        }
         // дождь: вероятность стала высокой — один раз, пока не пройдёт 3 часа
         let rain = self.weather.as_ref().and_then(|w| rain_soon(&w.hours, city_hour)).filter(|(pct, _)| *pct >= 60);
         if let Some((pct, snow)) = rain {
@@ -7408,27 +5208,11 @@ impl App {
                 let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
                 self.mode = Mode::Pill;
             }
-            Some("shelf") => {
-                // через shelf_add: без дублей и не больше 30, как при перетаскивании
-                for old in shelf_add(&mut self.cfg.shelf, path) {
-                    self.shelf_meta.remove(&old);
-                    self.shelf_thumbs.remove(&old);
-                }
-                self.cfg.save();
-                self.notify("Снимок на полке");
-            }
+            Some("shelf") => {}
             Some("delete") => {
-                // и размеченный файл, и исходник до разметки; с полки — тоже
                 let mut files = self.shot_card.as_ref().map(|c| c.earlier.clone()).unwrap_or_default();
                 files.push(path);
-                // с полки уходят только действительно удалённые файлы: занятый остаётся и на диске, и на полке
                 let gone: Vec<String> = files.iter().filter(|f| test_mode() || std::fs::remove_file(f).is_ok()).cloned().collect();
-                self.cfg.shelf.retain(|p| !gone.contains(p));
-                for f in &gone {
-                    self.shelf_meta.remove(f);
-                    self.shelf_thumbs.remove(f);
-                }
-                self.cfg.save();
                 self.shot_card = None;
                 self.mode = Mode::Pill;
                 self.notify(if gone.is_empty() {
@@ -7458,201 +5242,6 @@ impl App {
             }
         }
         self.hint_until = Instant::now();
-    }
-
-    /// Записи → Заметки: слева список (название — первая строка), справа текст выбранной.
-    fn ui_notes(&mut self, ui: &mut egui::Ui) {
-        if self.notes.is_empty() {
-            self.notes.push(String::new());
-        }
-        self.note_sel = self.note_sel.min(self.notes.len() - 1);
-        let q = self.note_query.trim().to_lowercase();
-        let (mut pick, mut add, mut del, mut undo) = (None, false, false, false);
-        let full = ui.available_rect_before_wrap();
-        let left = Rect::from_min_size(full.min, vec2(204.0, full.height()));
-        let right = Rect::from_min_max(pos2(left.right() + 12.0, full.top()), full.max);
-        ui.allocate_rect(full, Sense::hover());
-
-        // ----- список
-        let mut lu = ui.new_child(egui::UiBuilder::new().max_rect(left));
-        lu.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.note_query)
-                    .margin(egui::Margin::symmetric(9.0, 7.0))
-                    .hint_text(RichText::new("Поиск").color(dim()))
-                    .desired_width(left.width() - 56.0),
-            );
-            add = jelly(ui, "+").on_hover_text("Новая заметка").clicked();
-        });
-        egui::ScrollArea::vertical().id_salt("notes-list").auto_shrink([false, false]).show(&mut lu, |ui| {
-            let mut shown = 0;
-            for (i, n) in self.notes.iter().enumerate() {
-                if !q.is_empty() && !n.to_lowercase().contains(&q) {
-                    continue;
-                }
-                shown += 1;
-                let mut lines = n.lines().map(str::trim).filter(|l| !l.is_empty());
-                let title = lines.next().unwrap_or("Новая заметка").to_string();
-                let more = store::preview_line(lines.next().unwrap_or(""));
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
-                let on = i == self.note_sel;
-                glass_chip(ui.painter(), r, R_CTRL, if on { 1.0 } else { 0.3 + 0.4 * hov });
-                let p = ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0)));
-                let (done, total) = store::check_progress(n);
-                let p = if total > 0 {
-                    let badge = p.text(pos2(r.right() - 10.0, r.top() + 14.0), Align2::RIGHT_CENTER, format!("{done}/{total}"), FontId::proportional(11.0), if done == total { accent() } else { dim() });
-                    p.with_clip_rect(Rect::from_min_max(r.min + vec2(10.0, 0.0), pos2(badge.left() - 6.0, r.bottom())))
-                } else {
-                    p
-                };
-                p.text(pos2(r.left() + 12.0, r.top() + 14.0), Align2::LEFT_CENTER, title, semi(13.0), if on { accent() } else { fg() });
-                p.text(pos2(r.left() + 12.0, r.top() + 31.0), Align2::LEFT_CENTER, if more.is_empty() { "без продолжения".to_string() } else { more }, FontId::proportional(11.5), dim());
-                if resp.clicked() {
-                    pick = Some(i);
-                }
-                ui.add_space(3.0);
-            }
-            if shown == 0 {
-                ui.add_space(20.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Ничего не найдено").color(dim())));
-            }
-        });
-
-        // ----- текст
-        let mut ru = ui.new_child(egui::UiBuilder::new().max_rect(right));
-        let sel = self.note_sel;
-        let mut toggle = None;
-        egui::ScrollArea::vertical().id_salt("notes-text").max_height(right.height() - 30.0).auto_shrink([false, false]).show(&mut ru, |ui| {
-            // ----- чек-лист: пункты «- [ ] …» кружками, щелчок отмечает
-            let items = store::check_items(&self.notes[sel]);
-            if !items.is_empty() {
-                let (done, total) = (items.iter().filter(|c| c.done).count(), items.len());
-                let (br, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
-                let bar = Rect::from_min_size(br.min, vec2(br.width(), 3.0));
-                ui.painter().rect_filled(bar, 2.0, dim().gamma_multiply(0.25));
-                let k = ui.ctx().animate_value_with_time(Id::new(("chk-bar", sel)), done as f32 / total as f32, 0.25);
-                ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * k, 3.0)), 2.0, accent());
-                ui.add_space(4.0);
-                // редактору под пунктами оставляем не меньше ~4 строк, лишние пункты прокручиваются
-                let cap = (right.height() - 30.0 - 30.0 - 4.0 * 18.0 - 30.0).max(52.0);
-                egui::ScrollArea::vertical().id_salt(("notes-checks", sel)).max_height(cap).auto_shrink([false, true]).show(ui, |ui| {
-                for c in &items {
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
-                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
-                    let t = ui.ctx().animate_bool_with_time(Id::new(("chk", sel, c.line)), c.done, 0.18);
-                    if hov > 0.0 {
-                        glass_chip(ui.painter(), r, R_CTRL, 0.35 * hov);
-                    }
-                    let ctr = pos2(r.left() + 16.0, r.center().y);
-                    ui.painter().circle_stroke(ctr, 7.5, Stroke::new(1.5_f32, if c.done { accent() } else { dim() }));
-                    if t > 0.0 {
-                        ui.painter().circle_filled(ctr, 7.5 * t, accent());
-                        let pts = vec![ctr + vec2(-3.5, 0.2), ctr + vec2(-1.0, 2.8), ctr + vec2(3.8, -2.6)];
-                        ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6_f32, Color32::WHITE.gamma_multiply(t))));
-                    }
-                    let label = if c.label.is_empty() { "пустой пункт" } else { c.label.as_str() };
-                    let g = ui.painter().with_clip_rect(r).text(pos2(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if c.done { dim() } else { fg() });
-                    if t > 0.0 {
-                        let y = g.center().y;
-                        ui.painter().with_clip_rect(r).line_segment([pos2(g.left(), y), pos2(g.left() + g.width() * t, y)], Stroke::new(1.0_f32, dim()));
-                    }
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        toggle = Some(c.line);
-                    }
-                }
-                });
-                ui.label(RichText::new(format!("Готово {done} из {total}")).color(dim()).size(11.0));
-                ui.add_space(6.0);
-            }
-            let r = ui.add(
-                egui::TextEdit::multiline(&mut self.notes[sel])
-                    .hint_text(RichText::new("Первая строка станет названием. Заметки сохраняются сами").color(dim()))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(11)
-                    .margin(egui::Margin::symmetric(10.0, 8.0)),
-            );
-            if r.changed() {
-                self.mark_notes_dirty();
-                toggle = None; // текст сдвинулся — номер строки мог устареть
-            }
-        });
-        ru.horizontal(|ui| {
-            let n = self.notes[sel].chars().count();
-            ui.label(RichText::new(format!("{} из {} · {n} симв.", sel + 1, self.notes.len())).color(dim()).size(11.5));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // удалённую заметку 8 с можно вернуть той же кнопкой — один щелчок больше не теряет текст
-                del = ui.add_enabled(self.notes.len() > 1 || n > 0, egui::Button::new("Удалить")).clicked();
-                match self.note_trash.as_ref().map(|t| t.2.elapsed()) {
-                    Some(age) if age < NOTE_UNDO => {
-                        if jelly(ui, "Вернуть").on_hover_text("Вернуть только что удалённую заметку").clicked() {
-                            undo = true;
-                        }
-                        ui.ctx().request_repaint_after(NOTE_UNDO.saturating_sub(age));
-                    }
-                    Some(_) => self.note_trash = None,
-                    None => {}
-                }
-                if jelly(ui, "+ пункт").on_hover_text("Добавить пункт чек-листа «- [ ] »").clicked() {
-                    self.notes[sel] = store::append_check(&self.notes[sel]);
-                    self.mark_notes_dirty();
-                }
-                if jelly(ui, "Копировать").clicked() {
-                    let text = self.notes[sel].clone();
-                    self.set_clipboard(&text);
-                    self.notify("Заметка скопирована");
-                }
-            });
-        });
-
-        if let Some(line) = toggle {
-            self.notes[sel] = store::toggle_check(&self.notes[sel], line);
-            self.mark_notes_dirty();
-        }
-        if let Some(i) = pick {
-            self.note_sel = i;
-        }
-        if add {
-            // пустую заметку второй раз не создаём — просто открываем её
-            match self.notes.iter().position(|n| n.trim().is_empty()) {
-                Some(i) => self.note_sel = i,
-                None => {
-                    self.notes.insert(0, String::new());
-                    self.note_sel = 0;
-                }
-            }
-            self.note_query.clear();
-        }
-        if del {
-            let text = self.notes.remove(sel);
-            let kept = !text.trim().is_empty();
-            if kept {
-                self.note_trash = Some((text, sel, Instant::now()));
-            }
-            if self.notes.is_empty() {
-                self.notes.push(String::new());
-            }
-            self.note_sel = sel.min(self.notes.len() - 1);
-            self.mark_notes_dirty();
-            self.notify(if kept { "Заметка удалена · «Вернуть» — 8 секунд" } else { "Пустая заметка удалена" });
-        }
-        if undo {
-            if let Some((text, at, _)) = self.note_trash.take() {
-                // единственная пустая заметка, оставшаяся после удаления, уступает место вернувшейся
-                if self.notes.len() == 1 && self.notes[0].trim().is_empty() {
-                    self.notes[0] = text;
-                    self.note_sel = 0;
-                } else {
-                    let at = at.min(self.notes.len());
-                    self.notes.insert(at, text);
-                    self.note_sel = at;
-                }
-                // фильтр поиска сбрасываем, иначе вернувшаяся заметка выбрана, но не видна в списке
-                self.note_query.clear();
-                self.mark_notes_dirty();
-                self.notify("Заметка возвращена");
-            }
-        }
     }
 
     /// Настройки в две колонки: слева вид и данные, справа — поведение переключателями.
@@ -7712,14 +5301,14 @@ impl App {
             ui.add_space(4.0);
             head(ui, "ПЕРСОНАЖ");
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for (i, name) in ["Глазки", "Робот", "Кот", "Призрак", "Слайм", "Лисёнок"].into_iter().enumerate() {
                     let on = self.cfg.character == i as u8;
-                    let width = ui.painter().layout_no_wrap(name.to_string(), semi(12.5), fg()).size().x + 20.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                    let width = ui.painter().layout_no_wrap(name.to_string(), semi(11.0), fg()).size().x + 12.0;
+                    let (r, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
                     glass_chip(ui.painter(), r, R_CTRL, if on { 1.1 } else { 0.4 + 0.4 * hov });
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, name, semi(12.5), if on { accent() } else { fg() });
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, name, semi(11.0), if on { accent() } else { fg() });
                     if resp.clicked() {
                         self.cfg.character = i as u8;
                         self.cfg.save();
@@ -7760,35 +5349,15 @@ impl App {
                 }
             });
             ui.add_space(2.0);
-            if SHOW_DAY {
-                head(ui, "КЛЮЧ CLAUDE API ДЛЯ ИИ");
-                let key_state = if self.api_key().is_empty() { "не задан" } else { "задан" };
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.key_edit)
-                            .margin(egui::Margin::symmetric(9.0, 7.0))
-                            .password(true)
-                            .hint_text(RichText::new(key_state).color(dim()))
-                            .desired_width(ui.available_width() - 134.0),
-                    );
-                    if jelly(ui, "Сохранить").clicked() {
-                        self.save_key();
-                    }
-                });
-            } else if !self.cfg.reminders.is_empty() {
-                // старые напоминания продолжают срабатывать — оставляем дорогу к ним, пока они есть
-                let n = self.cfg.reminders.len();
-                if jelly(ui, &format!("Мои напоминания · {n}")).on_hover_text("Изменить или удалить сохранённые напоминания").clicked() {
-                    self.tab = Tab::Remind;
-                }
-            }
             ui.add_space(8.0);
             // ── установка: карточка, пока остров запущен не из своей папки
             if !self.is_installed {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
                 let p = ui.painter();
                 glass_chip(p, r, R_CARD, 0.7);
-                icon_disc(p, pos2(r.left() + 30.0, r.center().y), 17.0, [150, 200, 255], [70, 120, 230], "\u{E896}", 15.0);
+                p.circle_filled(pos2(r.left() + 30.0, r.center().y), 17.0, rgba(255, 255, 255, 22));
+                p.circle_stroke(pos2(r.left() + 30.0, r.center().y), 17.0, Stroke::new(1.0_f32, rgba(255, 255, 255, 34)));
+                p.text(pos2(r.left() + 30.0, r.center().y), Align2::CENTER_CENTER, "\u{E896}", FontId::proportional(15.0), fg());
                 p.text(pos2(r.left() + 58.0, r.top() + 14.0), Align2::LEFT_TOP, "Установить Островок", semi(13.5), fg());
                 p.text(pos2(r.left() + 58.0, r.top() + 34.0), Align2::LEFT_TOP, "ярлык в меню «Пуск»", FontId::proportional(11.5), dim());
                 let b = Rect::from_min_max(pos2(r.right() - 104.0, r.top() + 15.0), pos2(r.right() - 12.0, r.bottom() - 15.0));
@@ -7802,7 +5371,6 @@ impl App {
                 if resp.clicked() {
                     match if test_mode() { Err("В проверочном запуске установка отключена".to_string()) } else { install::install() } {
                         Ok(new) => {
-                            store::save_notes(&self.notes);
                             match std::process::Command::new(&new).arg("--updated").spawn() {
                                 Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                                 Err(e) => self.notify(&format!("Скопировал, но не запустил: {e}")),
@@ -7818,7 +5386,6 @@ impl App {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if jelly(ui, "Закрыть Островок").clicked() {
-                    store::save_notes(&self.notes);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 ui.label(RichText::new(format!("v{} · поиск: {}", env!("CARGO_PKG_VERSION"), self.hotkey_name)).color(dim()).size(11.5));
@@ -7962,489 +5529,6 @@ impl App {
             }
         }
         if self.cfg.clear == 0 { 60 } else { self.cfg.clear }
-    }
-
-    fn api_key(&self) -> String {
-        match std::env::var("ANTHROPIC_API_KEY") {
-            Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
-            _ => self.cfg.api_key.trim().to_string(),
-        }
-    }
-
-    fn save_key(&mut self) {
-        self.cfg.api_key = self.key_edit.trim().to_string();
-        self.cfg.save();
-        self.key_edit.clear();
-        self.notify(if self.cfg.api_key.is_empty() { "Ключ удалён" } else { "Ключ сохранён" });
-    }
-
-    /// Открывает выбранный чат во вкладке «ИИ»; вопрос подставляется там, где сайт это умеет.
-    fn open_ai_site(&mut self, question: &str) {
-        let q = question.trim().to_string();
-        if self.cfg.ai_site == "gemini" && !q.is_empty() {
-            self.set_clipboard(&q);
-            self.notify("Вопрос в буфере — вставьте его: Ctrl + V");
-        }
-        self.web_nav = Some(site_url(&self.cfg.ai_site, &q));
-        self.mode = Mode::Panel;
-        self.tab = Tab::Ai;
-        self.sticky = true;
-    }
-
-    /// Создаёт, двигает, показывает и прячет встроенное веб-окно чата.
-    fn sync_web(&mut self, frame: &eframe::Frame, ctx: &egui::Context, slot: Option<Rect>) {
-        let Some(slot) = slot else {
-            if self.web_visible {
-                if let Some(w) = &self.web {
-                    let _ = w.set_visible(false);
-                }
-                self.web_visible = false;
-            }
-            return;
-        };
-        if self.web_error.is_some() {
-            return;
-        }
-        let ppp = ctx.pixels_per_point();
-        let bounds = wry::Rect {
-            position: wry::dpi::PhysicalPosition::new((slot.min.x * ppp).round() as i32, (slot.min.y * ppp).round() as i32).into(),
-            size: wry::dpi::PhysicalSize::new((slot.width() * ppp).round() as u32, (slot.height() * ppp).round() as u32).into(),
-        };
-        if self.web.is_none() {
-            let url = self.web_nav.take().unwrap_or_else(|| site_url(&self.cfg.ai_site, ""));
-            // отдельный профиль: вход в аккаунт хранится в папке настроек Островка
-            let mut wc = Box::new(wry::WebContext::new(Some(store::dir().join("webview"))));
-            let built = wry::WebViewBuilder::with_web_context(&mut wc)
-                .with_url(url)
-                .with_bounds(bounds)
-                .with_background_color((20, 20, 24, 255))
-                .with_focused(false)
-                .build_as_child(frame);
-            match built {
-                Ok(w) => {
-                    self.web = Some(w);
-                    self.web_ctx = Some(wc);
-                    self.web_rect = Some(slot);
-                    self.web_visible = true;
-                }
-                Err(e) => self.web_error = Some(e.to_string()),
-            }
-            return;
-        }
-        if let Some(w) = &self.web {
-            if let Some(url) = self.web_nav.take() {
-                let _ = w.load_url(&url);
-            }
-            if self.web_rect != Some(slot) {
-                let _ = w.set_bounds(bounds);
-                self.web_rect = Some(slot);
-            }
-            if !self.web_visible {
-                let _ = w.set_visible(true);
-                self.web_visible = true;
-            }
-        }
-    }
-
-    fn ask(&mut self, question: String) {
-        let q = question.trim().to_string();
-        if q.is_empty() || self.ai_busy {
-            return;
-        }
-        let key = self.api_key();
-        if key.is_empty() {
-            self.ai_input = q;
-            return;
-        }
-        self.ai_chat.push((true, q));
-        if self.ai_chat.len() > 40 {
-            let extra = self.ai_chat.len() - 40;
-            self.ai_chat.drain(..extra + extra % 2);
-        }
-        self.ai_busy = true;
-        let (tx, history) = (self.tx.clone(), self.ai_chat.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(Msg::Ai(ai::ask(&key, &history)));
-        });
-    }
-
-    fn ui_ai(&mut self, ui: &mut egui::Ui) {
-        if self.api_key().is_empty() {
-            let sites = [("claude", "Claude"), ("gemini", "Gemini"), ("chatgpt", "ChatGPT")];
-            let cur = if sites.iter().any(|s| s.0 == self.cfg.ai_site) { self.cfg.ai_site.clone() } else { "claude".to_string() };
-            let (mut pick, mut reload, mut external) = (None, false, false);
-            ui.horizontal(|ui| {
-                for (id, name) in sites {
-                    let label = if id == cur { format!("●  {name}") } else { name.to_string() };
-                    if jelly(ui, label).clicked() {
-                        pick = Some(id);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    external = jelly(ui, "В браузере").clicked();
-                    reload = jelly(ui, "Обновить").clicked();
-                });
-            });
-            if let Some(id) = pick {
-                self.cfg.ai_site = id.to_string();
-                self.cfg.save();
-                self.web_nav = Some(site_url(id, ""));
-            }
-            if reload {
-                self.web_nav = Some(site_url(&cur, ""));
-            }
-            if external {
-                sys::open(&site_url(&cur, ""));
-            }
-            let slot = ui.available_rect_before_wrap();
-            match &self.web_error {
-                Some(err) => {
-                    ui.add_space(30.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Не удалось встроить чат в панель").font(semi(16.5)));
-                        ui.label(RichText::new("Нужен системный компонент Microsoft Edge WebView2. Пока можно открыть чат кнопкой «В браузере».").color(dim()));
-                        ui.label(RichText::new(err.as_str()).color(dim()).size(11.5));
-                    });
-                }
-                None => {
-                    self.web_slot = Some(slot);
-                    if self.web.is_none() {
-                        ui.painter().text(slot.center(), Align2::CENTER_CENTER, "Загружаю чат…", FontId::proportional(13.5), dim());
-                    }
-                    ui.allocate_rect(slot, Sense::hover());
-                }
-            }
-            return;
-        }
-        let list_h = (ui.available_height() - 36.0).max(60.0);
-        egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            if self.ai_chat.is_empty() && !self.ai_busy {
-                ui.add_space(40.0);
-                ui.vertical_centered(|ui| ui.label(RichText::new("Спросите что угодно. Переписка хранится только до выхода.").color(dim())));
-            }
-            for (me, text) in &self.ai_chat {
-                if *me {
-                    ui.label(RichText::new(text).color(accent()));
-                } else {
-                    ui.label(RichText::new(text).color(fg()));
-                    ui.add_space(4.0);
-                }
-            }
-            if self.ai_busy {
-                ui.label(RichText::new("Думаю…").color(dim()));
-            }
-        });
-        let mut send = false;
-        let mut copy = false;
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 250.0).max(120.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut self.ai_input).margin(egui::Margin::symmetric(9.0, 7.0)).hint_text(RichText::new("Ваш вопрос").color(dim())).desired_width(w));
-            send = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            send |= ui.add_enabled(!self.ai_busy, egui::Button::new("Спросить")).clicked();
-            copy = jelly(ui, "Копировать").clicked();
-            if jelly(ui, "Очистить").clicked() && !self.ai_busy {
-                self.ai_chat.clear();
-            }
-        });
-        if send {
-            let q = std::mem::take(&mut self.ai_input);
-            self.ask(q);
-        }
-        if copy {
-            if let Some(text) = self.ai_chat.iter().rev().find(|m| !m.0).map(|m| m.1.clone()) {
-                self.set_clipboard(&text);
-                self.notify("Ответ скопирован");
-            }
-        }
-    }
-
-    /// Обзор → Календарь: слева месяц (дни с делами отмечены точкой), справа — выбранный день и его напоминания.
-    fn ui_calendar(&mut self, ui: &mut egui::Ui) {
-        use chrono::{Datelike, Local, NaiveDate, NaiveTime};
-        const MONTHS: [&str; 12] =
-            ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
-        const OF_MONTH: [&str; 12] =
-            ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-        const DAYS: [&str; 7] = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"];
-        let today = Local::now().date_naive();
-        let sel = self.cal_sel.unwrap_or(today);
-        let index = today.year() * 12 + today.month0() as i32 + self.cal_shift;
-        let (year, month0) = (index.div_euclid(12), index.rem_euclid(12) as u32);
-        let Some(first) = NaiveDate::from_ymd_opt(year, month0 + 1, 1) else { return };
-        let next = if month0 == 11 { NaiveDate::from_ymd_opt(year + 1, 1, 1) } else { NaiveDate::from_ymd_opt(year, month0 + 2, 1) };
-        let days = next.map_or(30, |n| (n - first).num_days()) as u32;
-        let offset = first.weekday().num_days_from_monday();
-        // на какой день приходится каждое напоминание
-        // окно: весь видимый месяц и выбранный день; повторы разворачиваются в отдельные сроки
-        let midnight = |d: NaiveDate| resolve_here(d.and_time(NaiveTime::MIN)).map_or(0, |x| x.timestamp());
-        let win_from = midnight(first.min(sel));
-        let win_to = midnight(next.unwrap_or(first + chrono::Duration::days(31)).max(sel + chrono::Duration::days(1)));
-        let ckey = reminders_key(&self.cfg.reminders, win_from, win_to);
-        if self.cal_occ.as_ref().map(|c| c.0) != Some(ckey) {
-            let occ: Vec<(usize, i64)> = self
-                .cfg
-                .reminders
-                .iter()
-                .enumerate()
-                .flat_map(|(i, r)| occurrences(r, win_from, win_to).into_iter().map(move |ts| (i, ts)))
-                .collect();
-            self.cal_occ = Some((ckey, occ));
-        }
-        let reminders = &self.cfg.reminders;
-        let dated: Vec<(usize, NaiveDate, String, String, i64, bool)> = self
-            .cal_occ
-            .as_ref()
-            .map(|c| c.1.as_slice())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|&(i, ts)| {
-                let r = reminders.get(i)?;
-                let d = chrono::DateTime::from_timestamp(ts, 0)?.with_timezone(&Local);
-                Some((i, d.date_naive(), d.format("%H:%M").to_string(), r.text.clone(), ts, ts == r.at))
-            })
-            .collect();
-
-        ui.horizontal(|ui| {
-            if jelly(ui, "‹").clicked() {
-                self.cal_shift -= 1;
-            }
-            if jelly(ui, "›").clicked() {
-                self.cal_shift += 1;
-            }
-            ui.label(RichText::new(format!("{} {year}", MONTHS[month0 as usize])).font(light(22.0)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if (self.cal_shift != 0 || self.cal_sel.is_some_and(|d| d != today)) && jelly(ui, "Сегодня").clicked() {
-                    self.cal_shift = 0;
-                    self.cal_sel = None;
-                }
-            });
-        });
-
-        let (mut click, mut remove, mut add) = (None, None, false);
-        let (mut toggle_todo, mut remove_todo): (Option<usize>, Option<usize>) = (None, None);
-        let todo_days: Vec<NaiveDate> = self.cfg.todos.iter().filter(|t| !t.done).filter_map(|t| t.due.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())).collect();
-        ui.columns(2, |c| {
-            // ----- месяц
-            let ui = &mut c[0];
-            let cell = vec2(ui.available_width() / 7.0, 33.0);
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0 + cell.y * 6.0), Sense::hover());
-            let origin = area.min;
-            let p = ui.painter().clone();
-            // выходные — мягким коралловым, чтобы неделя читалась с первого взгляда
-            let weekend = Color32::from_rgb(0xFF, 0x9A, 0x8A);
-            for (i, name) in ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].into_iter().enumerate() {
-                p.text(origin + vec2(cell.x * (i as f32 + 0.5), 10.0), Align2::CENTER_CENTER, name, FontId::proportional(11.5), if i >= 5 { mix(weekend, dim(), 0.25) } else { dim() });
-            }
-            for day in 1..=days {
-                let Some(date) = NaiveDate::from_ymd_opt(year, month0 + 1, day) else { continue };
-                let slot = offset + day - 1;
-                let (col, row) = (slot % 7, slot / 7);
-                let at = origin + vec2(cell.x * (col as f32 + 0.5), 24.0 + cell.y * (row as f32 + 0.5));
-                let resp = ui.interact(Rect::from_center_size(at, vec2(cell.x.min(40.0), 29.0)), ui.id().with(("cal-day", year, month0, day)), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.1);
-                let (is_today, is_sel) = (date == today, date == sel);
-                let fest = ru_holiday(month0 + 1, day).is_some();
-                if is_today {
-                    p.circle_filled(at, 13.0, accent());
-                } else if is_sel {
-                    p.circle_filled(at, 13.0, rgba(255, 255, 255, 26));
-                    p.circle_stroke(at, 13.0, Stroke::new(1.5_f32, accent()));
-                } else if hov > 0.0 {
-                    p.circle_filled(at, 13.0, rgba(255, 255, 255, (26.0 * hov) as u8));
-                }
-                if is_today && is_sel && self.cal_sel.is_some() {
-                    p.circle_stroke(at, 15.5, Stroke::new(1.2_f32, accent()));
-                }
-                let color = if is_today {
-                    BG
-                } else if date < today {
-                    mix(if col >= 5 || fest { mix(weekend, dim(), 0.4) } else { dim() }, BG, 0.4)
-                } else if col >= 5 || fest {
-                    weekend
-                } else {
-                    fg()
-                };
-                p.text(at, Align2::CENTER_CENTER, day.to_string(), semi(14.5), color);
-                // праздник — маленькая коралловая звёздочка справа сверху
-                if fest {
-                    let star = at + vec2(10.5, -9.5);
-                    let tone = if date < today { mix(weekend, BG, 0.4) } else { weekend };
-                    p.circle_filled(star, 2.6, tone);
-                    p.circle_filled(star, 4.5, Color32::from_rgba_unmultiplied(weekend.r(), weekend.g(), weekend.b(), 40));
-                }
-                // точки — сколько на этот день дел (не больше трёх)
-                // точки: напоминания и незакрытые дела со сроком этим днём
-                let n = (dated.iter().filter(|d| d.1 == date).count() + todo_days.iter().filter(|d| **d == date).count()).min(3);
-                for k in 0..n {
-                    let dx = (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0;
-                    // у сегодняшнего дня точки под кружком, чтобы не налезали на число
-                    p.circle_filled(at + vec2(dx, if is_today { 16.5 } else { 11.0 }), 1.8, accent());
-                }
-                if resp.clicked() {
-                    click = Some(date);
-                }
-            }
-
-            // ----- выбранный день
-            let ui = &mut c[1];
-            ui.add_space(4.0);
-            let gap = (sel - today).num_days();
-            let when = match gap {
-                0 => "сегодня".to_string(),
-                1 => "завтра".to_string(),
-                -1 => "вчера".to_string(),
-                g if g > 0 => format!("через {g} дн."),
-                g => format!("{} дн. назад", -g),
-            };
-            ui.label(RichText::new(format!("{} {}", sel.day(), OF_MONTH[sel.month0() as usize])).font(light(26.0)).color(fg()));
-            ui.label(RichText::new(format!("{} · {when}", DAYS[sel.weekday().num_days_from_monday() as usize])).color(dim()));
-            // праздник выбранного дня: строка коралловым, список дел на неё короче — страница не растёт
-            let fest = ru_holiday(sel.month(), sel.day());
-            if let Some(name) = fest {
-                ui.label(RichText::new(format!("\u{E734}  {name}")).font(semi(12.5)).color(Color32::from_rgb(0xFF, 0x9A, 0x8A)));
-            }
-            ui.add_space(6.0);
-            let mut mine: Vec<&(usize, NaiveDate, String, String, i64, bool)> = dated.iter().filter(|d| d.1 == sel).collect();
-            mine.sort_by_key(|d| d.4);
-            // дела этого дня: срок этим днём; сегодня — ещё просроченные и без срока
-            let day_todos = todos_for_day(&self.cfg.todos, sel, today);
-            egui::ScrollArea::vertical().max_height(if fest.is_some() { 150.0 } else { 172.0 }).auto_shrink([false, true]).show(ui, |ui| {
-                if mine.is_empty() && day_todos.is_empty() {
-                    ui.label(RichText::new(if sel < today { "В этот день дел не было." } else { "На этот день дел нет." }).color(dim()));
-                }
-                for (i, _, time, text, ts, orig) in mine {
-                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
-                    glass_chip(ui.painter(), row, R_CTRL, 0.45);
-                    let p = ui.painter().with_clip_rect(row.shrink2(vec2(0.0, 0.0)));
-                    p.text(pos2(row.left() + 12.0, row.center().y), Align2::LEFT_CENTER, time, semi(14.5), accent());
-                    p.with_clip_rect(Rect::from_min_max(pos2(row.left() + 64.0, row.top()), pos2(row.right() - 34.0, row.bottom())))
-                        .text(pos2(row.left() + 64.0, row.center().y), Align2::LEFT_CENTER, text, FontId::proportional(14.5), fg());
-                    let x = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, 26.0));
-                    if *orig {
-                        let resp = ui.interact(x, ui.id().with(("cal-del", *i, *ts)), Sense::click());
-                        ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E711}", FontId::proportional(12.0), if resp.hovered() { fg() } else { dim() });
-                        if resp.clicked() {
-                            remove = Some(*i);
-                        }
-                    } else {
-                        ui.interact(x, ui.id().with(("cal-rep", *i, *ts)), Sense::hover()).on_hover_text("Повтор");
-                        ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E8EE}", FontId::proportional(12.0), dim());
-                    }
-                    ui.add_space(3.0);
-                }
-                // дела — в той же ленте: кружок отмечает сделанным, крестик удаляет
-                for &(k, late) in &day_todos {
-                    let Some(t) = self.cfg.todos.get(k) else { continue };
-                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
-                    glass_chip(ui.painter(), row, R_CTRL, if t.done { 0.25 } else { 0.45 });
-                    let check = Rect::from_center_size(pos2(row.left() + 18.0, row.center().y), vec2(24.0, 24.0));
-                    let cresp = ui.interact(check, ui.id().with(("cal-todo", k)), Sense::click()).on_hover_text(if t.done { "Вернуть" } else { "Сделано" });
-                    let p = ui.painter();
-                    if t.done {
-                        p.circle_filled(check.center(), 7.5, accent());
-                        p.text(check.center(), Align2::CENTER_CENTER, "\u{E73E}", FontId::proportional(9.0), BG);
-                    } else {
-                        p.circle_stroke(check.center(), 7.5, Stroke::new(1.5_f32, if cresp.hovered() { accent() } else { dim() }));
-                    }
-                    let tx = row.left() + 34.0;
-                    let text_w = (row.right() - 34.0 - tx - if late { 74.0 } else { 0.0 }).max(20.0);
-                    let shown = elide(p, &t.text, FontId::proportional(14.5), text_w);
-                    let r = p.text(pos2(tx, row.center().y), Align2::LEFT_CENTER, &shown, FontId::proportional(14.5), if t.done { dim() } else { fg() });
-                    if t.done {
-                        p.line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0_f32, dim()));
-                    }
-                    if late {
-                        p.text(pos2(row.right() - 36.0, row.center().y), Align2::RIGHT_CENTER, "просрочено", FontId::proportional(11.0), Color32::from_rgb(0xFF, 0x8A, 0x7A));
-                    }
-                    let x = Rect::from_center_size(pos2(row.right() - 18.0, row.center().y), vec2(26.0, 26.0));
-                    let xresp = ui.interact(x, ui.id().with(("cal-todo-del", k)), Sense::click()).on_hover_text("Удалить дело");
-                    ui.painter().text(x.center(), Align2::CENTER_CENTER, "\u{E711}", FontId::proportional(12.0), if xresp.hovered() { fg() } else { dim() });
-                    if cresp.clicked() {
-                        toggle_todo = Some(k);
-                    }
-                    if xresp.clicked() {
-                        remove_todo = Some(k);
-                    }
-                    ui.add_space(3.0);
-                }
-            });
-            if sel >= today {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let w = (ui.available_width() - 64.0).max(80.0);
-                    let a = ui.add(
-                        egui::TextEdit::singleline(&mut self.cal_text)
-                            .margin(egui::Margin::symmetric(9.0, 7.0))
-                            .hint_text(RichText::new("18:30 созвон · купить хлеб · заметка …").color(dim()))
-                            .desired_width(w),
-                    );
-                    let enter = a.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    add = jelly(ui, "+").on_hover_text("Есть время — напоминание на этот день, нет — дело").clicked() || enter;
-                });
-            }
-        });
-
-        if let Some(d) = click {
-            self.cal_sel = Some(d);
-        }
-        if let Some(i) = remove {
-            if i < self.cfg.reminders.len() {
-                self.cfg.reminders.remove(i);
-                self.cfg.save();
-            }
-        }
-        if let Some(k) = toggle_todo {
-            if let Some(t) = self.cfg.todos.get_mut(k) {
-                t.done = !t.done;
-                self.cfg.save();
-            }
-        }
-        if let Some(k) = remove_todo {
-            if k < self.cfg.todos.len() {
-                self.cfg.todos.remove(k);
-                self.cfg.save();
-            }
-        }
-        if add {
-            match day_input(&self.cal_text, sel, Local::now().naive_local()) {
-                None => self.notify("Впишите дело или «18:30 что напомнить»"),
-                Some(DayAdd::Remind(text, at)) => match resolve_here(at).map(|d| d.timestamp()) {
-                    None => self.notify("Не понял время: напишите, например, 18:30"),
-                    Some(ts) if ts <= Local::now().timestamp() => self.notify("Это время уже прошло"),
-                    Some(ts) => {
-                        self.cfg.reminders.push(store::Reminder { text, at: ts, repeat: 0 });
-                        self.cfg.reminders.sort_by_key(|r| r.at);
-                        self.cfg.save();
-                        self.cal_text.clear();
-                        self.notify(&format!("Напомню {} в {}", if at.date() == today { "сегодня".to_string() } else { at.format("%d.%m").to_string() }, at.format("%H:%M")));
-                    }
-                },
-                Some(DayAdd::Todo(text, due)) => {
-                    if text.is_empty() {
-                        self.notify("Впишите, что сделать");
-                    } else {
-                        if push_todo(&mut self.cfg.todos, store::Todo { text, done: false, due: due.map(|d| d.format("%Y-%m-%d").to_string()) }) {
-                            self.cfg.save();
-                            self.cal_text.clear();
-                            self.notify("Дело добавлено");
-                        } else {
-                            self.notify(TODOS_FULL);
-                        }
-                    }
-                }
-                Some(DayAdd::Note(text)) => {
-                    if self.notes.first().is_some_and(|n| n.trim().is_empty()) {
-                        self.notes[0] = text;
-                    } else {
-                        self.notes.insert(0, text);
-                    }
-                    self.note_sel = 0;
-                    self.mark_notes_dirty();
-                    self.cal_text.clear();
-                    self.notify("Заметка сохранена");
-                }
-            }
-        }
     }
 
     /// Система → Монитор: четыре кольца — процессор, память, диск и батарея (или время работы).
@@ -8681,22 +5765,6 @@ impl App {
             self.build_results();
             self.sel = 0;
         }
-        // демо-запрос строится до того, как в фоне загрузился список программ, — пересобираем один раз
-        static DEMO_APPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if self.palette_demo && !DEMO_APPS.load(Ordering::Relaxed) && !lock(&self.apps).is_empty() {
-            DEMO_APPS.store(true, Ordering::Relaxed);
-            self.build_results();
-        }
-        // спросили про валюту — подгружаем курсы и, когда они придут, пересчитываем ответ
-        if convert::wants_rates(&self.query) {
-            let ctx = ui.ctx().clone();
-            self.rates.refresh(store::dir().join("rates.json"), move || ctx.request_repaint());
-            let have = self.rates.get().is_some();
-            if have != self.rates_shown {
-                self.rates_shown = have;
-                self.build_results();
-            }
-        }
         let (down, up, enter, esc) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::ArrowDown),
@@ -8819,12 +5887,7 @@ impl App {
                 Action::Launch(_) => ("\u{E8FC}", Color32::from_rgb(0xC6, 0xCB, 0xDD)),
                 Action::Url(_) if it.sub == "Google" => ("\u{E721}", Color32::from_rgb(0x8F, 0xCB, 0xFF)),
                 Action::Url(_) => ("\u{E774}", Color32::from_rgb(0x7F, 0xC8, 0xFF)),
-                Action::Copy(_) => ("\u{E8EF}", Color32::from_rgb(0xB9, 0xA4, 0xFF)),
-                Action::Timer(_) => ("\u{E916}", Color32::from_rgb(0xFF, 0xB3, 0x40)),
-                Action::Ask(_) => ("\u{E8BD}", Color32::from_rgb(0xE3, 0xA8, 0xFF)),
-                Action::Quick(Quick::Todo(_)) => ("\u{E73E}", Color32::from_rgb(0x7B, 0xE0, 0x9A)),
-                Action::Quick(Quick::Note(_)) => ("\u{E70B}", Color32::from_rgb(0xFF, 0xD0, 0x60)),
-                Action::Quick(Quick::Remind(..)) => ("\u{E823}", Color32::from_rgb(0xFF, 0x8A, 0x7A)),
+                Action::Copy(_) => ("\u{E8EF}", mix(accent(), fg(), 0.3)),
             };
             // значок грузится в фоне: ярлык на отключённый сетевой диск не должен подвешивать поиск
             let tex = pal_icons[i].clone();
@@ -8867,10 +5930,7 @@ impl eframe::App for App {
         if !test_mode() {
             update::trial_passed();
         }
-        store::save_notes(&self.notes);
         self.cfg.save();
-        self.jarvis.stop();
-        self.ears.stop_server();
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -8943,9 +6003,6 @@ impl eframe::App for App {
                 } else {
                     match update::apply(&path) {
                         Ok(()) => {
-                            store::save_notes(&self.notes);
-                            self.jarvis.stop();
-                            self.ears.stop_server();
                             std::process::exit(0);
                         }
                         Err(e) => {
@@ -8981,24 +6038,6 @@ impl eframe::App for App {
             }
         }
         self.drop_y = drop;
-
-        self.web_slot = None;
-        let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.as_ref().map(|p| p.display().to_string())).collect());
-        if !dropped.is_empty() {
-            // app_icons не чистим: ключи общие с ярлыками палитры/запуска
-            for path in dropped {
-                self.shelf_meta.remove(&path);
-                self.shelf_thumbs.remove(&path);
-                shelf_add(&mut self.cfg.shelf, path);
-            }
-            let shelf = &self.cfg.shelf;
-            self.shelf_meta.retain(|k, _| shelf.contains(k));
-            self.shelf_thumbs.retain(|k, _| shelf.contains(k));
-            self.cfg.save();
-            self.mode = Mode::Panel;
-            self.tab = Tab::Shelf;
-            self.sticky = true;
-        }
 
         // снимок всего экрана: пару кадров остров не рисуется, чтобы не попасть в кадр
         if let Some(n) = self.shot {
@@ -9141,7 +6180,7 @@ impl eframe::App for App {
         self.lean_s.step(dt);
         self.jelly.step(dt);
         let side = self.fx.is_some() && self.mode == Mode::Pill && self.toast.is_none() && !self.hidden && self.upd_anim.is_none() && self.arrive_at.is_none() && !self.game_quiet;
-        self.bub_timer.target = if side && self.timer_end.is_some() { 1.0 } else { 0.0 };
+        self.bub_timer.target = 0.0;
         self.bub_call.target = if side && self.call_since.is_some() { 1.0 } else { 0.0 };
         self.bub_timer.step(dt);
         self.bub_call.step(dt);
@@ -9193,10 +6232,8 @@ impl eframe::App for App {
                 }
             }
             sloshing = self.liq_h.iter().any(|h| h.abs() > 0.06) || self.liq_v.iter().any(|v| v.abs() > 0.5);
-            // уровень: таймер убывает до нуля, трек наполняет колбу, в покое — занятая память
-            let fill = if let Some(end) = self.timer_end {
-                end.saturating_duration_since(now).as_secs_f32() / self.timer_total.max(1.0)
-            } else if let Some(m) = self.media_now.as_ref().filter(|m| m.dur > 0.0) {
+            // уровень: трек наполняет колбу, в покое — занятая память
+            let fill = if let Some(m) = self.media_now.as_ref().filter(|m| m.dur > 0.0) {
                 ((if m.playing { m.pos + m.at.elapsed().as_secs_f64() } else { m.pos }) / m.dur) as f32
             } else if self.stats.mem_total > 0.0 {
                 (self.stats.mem_used / self.stats.mem_total) as f32
@@ -9232,7 +6269,7 @@ impl eframe::App for App {
         let mut bubbles_v: Vec<(Rect, f32, u8, String)> = Vec::new();
         {
             let clock = |secs: u64| format!("{:02}:{:02}", secs / 60, secs % 60);
-            let timer_text = self.timer_end.map(fmt_left).unwrap_or_else(|| "00:00".into());
+            let timer_text = String::new();
             let call_text = clock(self.call_since.map_or(0, |s| s.elapsed().as_secs()));
             let mut edge = rect_v.right();
             let hint_text = self.hint.as_ref().map(|h| h.label.clone()).unwrap_or_default();
@@ -9492,7 +6529,7 @@ impl eframe::App for App {
         self.warp = Warp {
             reach: if flat { 0.0 } else { self.reach.v },
             cursor: self.reach_cursor - origin.to_vec2(),
-            ripple: if flat { 0.0 } else { self.ripple },
+            ripple: if flat || self.mode == Mode::Panel { 0.0 } else { self.ripple },
             phase: self.ripple_phase,
             drip: if dripping && !flat { 1.6 } else { 0.0 },
             drip_phase: self.drip_phase,
@@ -9521,14 +6558,14 @@ impl eframe::App for App {
                     self.sticky = false;
                 } else if !self.sticky {
                     let since = *self.outside_since.get_or_insert(now);
-                    let typing = (ctx.memory(|m| m.focused().is_some()) && focused) || (self.web_visible && sys::we_are_foreground());
+                    let typing = ctx.memory(|m| m.focused().is_some()) && focused;
                     if now.duration_since(since) > Duration::from_millis(900) && !typing && std::env::var_os("OSTROVOK_DEMO").is_none() {
                         self.mode = Mode::Pill;
                     }
                 }
             }
             Mode::Palette => {
-                if !focused && now.duration_since(self.palette_at) > Duration::from_millis(700) && !self.palette_demo {
+                if !focused && now.duration_since(self.palette_at) > Duration::from_millis(700) {
                     self.mode = Mode::Pill;
                 }
             }
@@ -9574,7 +6611,7 @@ impl eframe::App for App {
                         count: count as i32,
                         merge: 14.0,
                         time: anim_t(time),
-                        ripple: self.ripple,
+                        ripple: if self.mode == Mode::Panel { 0.0 } else { self.ripple },
                         light: [light_at.x, light_at.y],
                         cap: self.lens_draw.map_or([0.0; 4], |c| [c.left(), c.top(), c.right(), c.bottom()]),
                         has_tex: self.lens_draw.is_some(),
@@ -9739,7 +6776,7 @@ impl eframe::App for App {
                     }
                     if open_timer {
                         self.mode = Mode::Panel;
-                        self.tab = Tab::Timer;
+                        self.tab = Tab::Home;
                     }
                 }
                 Mode::Panel => {
@@ -9774,11 +6811,6 @@ impl eframe::App for App {
                 }
             }
         });
-
-        // встроенный чат показывается, когда панель раскрылась и вкладка «ИИ» на месте
-        let settled = !animating && mode_t >= 1.0 && self.mode == Mode::Panel && !invisible;
-        let slot = if settled { self.web_slot } else { None };
-        self.sync_web(frame, ctx, slot);
 
         // частота перерисовки: быстро только когда есть на что смотреть
         let playing = self.media_now.as_ref().is_some_and(|m| m.playing);
@@ -9857,10 +6889,6 @@ impl eframe::App for App {
             after = after.min(Duration::from_millis(100));
         }
         ctx.request_repaint_after(after);
-        // срок таймера не проспим, даже если кадры редкие
-        if let Some(end) = self.timer_end {
-            ctx.request_repaint_after(end.saturating_duration_since(now));
-        }
     }
 }
 
@@ -9936,13 +6964,19 @@ impl App {
             p.add(egui::Shape::mesh(back));
         }
 
-        // тело: без размытия — плотное тёмное, с размытием — лёгкая дымка, светлее сверху
+        // тело: глубокий дымчатый графит (без синевы и коричневой мути), чуть светлее сверху
+        let gt = theme().glass;
         let body_at = |pos: Pos2| {
             let k = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+            let lift = 10.0 * (1.0 - k);
+            let r = (gt[0] as f32 + lift).min(255.0) as u8;
+            let g = (gt[1] as f32 + lift).min(255.0) as u8;
+            let b = (gt[2] as f32 + lift).min(255.0) as u8;
             if glass {
-                rgba((22.0 - 11.0 * k) as u8, (22.0 - 11.0 * k) as u8, (34.0 - 14.0 * k) as u8, if lens.is_some() { (118.0 + 30.0 * k) as u8 } else { 136 })
+                let a = if lens.is_some() { (148.0 + 36.0 * k) as u8 } else { 164 };
+                rgba(r, g, b, a)
             } else {
-                Color32::from_rgb((30.0 - 14.0 * k) as u8, (30.0 - 14.0 * k) as u8, (44.0 - 18.0 * k) as u8)
+                Color32::from_rgb(r, g, b)
             }
         };
         let mut mesh = egui::Mesh::default();
@@ -10044,8 +7078,6 @@ impl App {
     fn liquid_color(&self) -> [u8; 3] {
         if self.call_since.is_some() {
             [0x6E, 0x7B, 0xFF]
-        } else if self.timer_end.is_some() {
-            [0xFF, 0xB3, 0x40]
         } else if let (Some(c), true) = (self.album, self.media_now.as_ref().is_some_and(|m| m.playing)) {
             c
         } else if self.stats.cpu > 0.85 {
@@ -10082,49 +7114,27 @@ impl App {
     }
 
     fn panel_height(&self) -> f32 {
-        // навигация теперь в одну строку
-        let saved = if matches!(self.tab, Tab::Ai | Tab::Settings) { 0.0 } else { 24.0 };
-        // + page_grow: если содержимое страницы не влезло в заданную высоту, панель дорастает до него
+        let saved = if self.tab == Tab::Settings { 0.0 } else { 24.0 };
         let grow = self.page_grow.get(&(self.tab as u8)).copied().unwrap_or(0.0);
         grow - saved + match self.tab {
-            Tab::Home => 396.0,
-            Tab::Control => 276.0,
-            Tab::Pult => self.pult_height(),
-            Tab::Sound => 322.0,
-            Tab::Music => 388.0,
-            // напоминания: страница растёт по их числу (до шести без прокрутки)
-            Tab::Remind if self.cfg.reminders.is_empty() => 320.0,
-            Tab::Remind => 200.0 + self.cfg.reminders.len().clamp(3, 6) as f32 * 42.0,
-            Tab::Qr => 384.0,
-            // полка растёт по рядам значков (в ряду помещается шесть)
-            Tab::Shelf => (150.0 + ((self.cfg.shelf.len().max(1) + 5) / 6) as f32 * 118.0).clamp(270.0, 400.0),
-            Tab::Ai if self.api_key().is_empty() => AI_H,
-            Tab::Ai => 420.0,
-            Tab::Jarvis => 462.0,
-            // +74 — карточка Луны и солнца под прогнозом
-            // +32 — строка подсказок «что надеть», когда есть что сказать
-            Tab::Weather if self.weather.as_ref().is_some_and(|w| w.hours.len() >= 4) => 398.0 + 74.0 + self.weather_tips_h(),
-            Tab::Weather if self.weather.is_some() => 292.0 + 74.0 + self.weather_tips_h(),
-            Tab::Weather => 250.0,
-            Tab::Timer => 348.0,
-            // +52 — ряд мировых часов под календарём
-            Tab::Calendar => 360.0 + 52.0,
-            Tab::Shot => 306.0,
-            Tab::Clip => 340.0 + if self.clip_imgs.is_empty() { 0.0 } else { 72.0 },
-            // четыре сообщения целиком, дальше прокрутка (раньше четвёртое обрезалось пополам)
-            Tab::Inbox => 368.0,
-            // заметка с чек-листом: страница выше, чтобы пункты и редактор не теснили друг друга
-            Tab::Notes => {
-                let items = self.notes.get(self.note_sel).map_or(0, |n| store::check_items(n).len());
-                340.0 + (items.min(5) as f32 * 34.0 + if items > 0 { 30.0 } else { 0.0 })
+            Tab::Home => {
+                let feed_extra = if self.media_now.is_none() && self.inbox_unread > 0 && !self.inbox.is_empty() { 10.0 } else { 0.0 };
+                let pins_extra = if self.cfg.apps.is_empty() { 0.0 } else { 42.0 };
+                422.0 + feed_extra + pins_extra
             }
-            // дела: страница растёт по числу дел (до шести видно без прокрутки)
-            Tab::Todo => 190.0 + self.cfg.todos.len().clamp(3, 6) as f32 * 44.0,
-            Tab::System => if self.stats.battery.is_some() { 416.0 } else { 394.0 },
-            Tab::Game => self.game_height(),
-            Tab::Settings => 528.0,
-            // три ряда плиток
-            Tab::Tools => 276.0,
+            Tab::Control => 296.0,
+            Tab::Pult => self.pult_height(),
+            Tab::Sound => 340.0,
+            Tab::Music => 396.0,
+            Tab::Weather if self.weather.as_ref().is_some_and(|w| w.hours.len() >= 4) => 408.0 + 74.0 + self.weather_tips_h(),
+            Tab::Weather if self.weather.is_some() => 302.0 + 74.0 + self.weather_tips_h(),
+            Tab::Weather => 260.0,
+            Tab::Shot => 320.0,
+            Tab::Clip => 352.0 + if self.clip_imgs.is_empty() { 0.0 } else { 72.0 },
+            Tab::Inbox => 380.0,
+            Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
+            Tab::Game => self.game_height() + 10.0,
+            Tab::Settings => 736.0,
         }
     }
 
@@ -10351,7 +7361,7 @@ impl App {
 
 /// Системный идентификатор окна Островка.
 fn hwnd_of(frame: &eframe::Frame) -> Option<isize> {
-    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match frame.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
@@ -10484,34 +7494,6 @@ fn apply_city(cfg: &mut store::Settings, query: &str, lat: f64, lon: f64, name: 
     cfg.city_checked = true;
 }
 
-/// Ключ кэша развёрнутых повторов: окно и (срок, повтор, текст) каждого напоминания.
-fn reminders_key(list: &[store::Reminder], from: i64, to: i64) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (from, to, list.len()).hash(&mut h);
-    for r in list {
-        (r.at, r.repeat, &r.text).hash(&mut h);
-    }
-    h.finish()
-}
-
-/// Лента дня: сегодняшние напоминания как доля суток (0..1) и текст, по порядку.
-fn day_marks(list: &[store::Reminder], day_start: i64, day_len: i64) -> Vec<(f32, String)> {
-    let mut v: Vec<(i64, &store::Reminder)> = list.iter().flat_map(|r| occurrences(r, day_start, day_start + day_len).into_iter().map(move |ts| (ts, r))).collect();
-    v.sort_by_key(|(ts, _)| *ts);
-    v.into_iter().map(|(ts, r)| ((ts - day_start) as f32 / day_len as f32, r.text.clone())).collect()
-}
-
-/// «1 дело», «3 дела», «5 дел».
-fn dela_word(n: usize) -> String {
-    let w = match (n % 10, n % 100) {
-        (_, 11..=14) => "дел",
-        (1, _) => "дело",
-        (2..=4, _) => "дела",
-        _ => "дел",
-    };
-    format!("{n} {w}")
-}
 
 const QUIET_LEVEL: f32 = 0.2;
 const VOL_PRESETS: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
@@ -10542,29 +7524,6 @@ fn battery_rgb(pct: u8, charging: bool) -> [u8; 3] {
     if charging { BATT_GREEN } else if pct <= 10 { BATT_RED } else { BATT_ORANGE }
 }
 
-/// Положить путь на полку первым: без дублей, не больше 30. Возвращает вытесненные пути.
-fn shelf_add(list: &mut Vec<String>, path: String) -> Vec<String> {
-    list.retain(|p| p != &path);
-    list.insert(0, path);
-    if list.len() > 30 { list.split_off(30) } else { Vec::new() }
-}
-
-/// QR-код текста; None, если не помещается.
-fn qr_encode(text: &str) -> Option<qrcode::QrCode> {
-    qrcode::QrCode::new(text.as_bytes()).ok()
-}
-
-/// Кэш QR: текст и (ширина, тёмные клетки) либо None, если не помещается.
-type QrCache = (String, Option<(usize, Vec<bool>)>);
-
-/// QR из кэша; пересчитывает только при смене текста.
-fn qr_cached<'a>(cache: &'a mut Option<QrCache>, text: &str) -> Option<&'a (usize, Vec<bool>)> {
-    if cache.as_ref().is_none_or(|(t, _)| t != text) {
-        let v = qr_encode(text).map(|c| (c.width(), c.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect()));
-        *cache = Some((text.to_string(), v));
-    }
-    cache.as_ref().and_then(|(_, v)| v.as_ref())
-}
 
 /// Мьютекс без паники: отравленный (поток упал под замком) всё равно читаем.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -10638,50 +7597,26 @@ mod compat_tests {
     }
 }
 
-/// Название спрятанной страницы для шапки «‹ раздел · страница»: в NAV их нет, но открыть можно
-/// (таймер из поиска, полка перетаскиванием файла, чат ИИ, напоминания из настроек).
-fn hidden_page_name(t: Tab) -> &'static str {
-    match t {
-        Tab::Timer => "Таймер",
-        Tab::Ai => "ИИ",
-        Tab::Shelf => "Полка",
-        Tab::Jarvis => "Джарвис",
-        Tab::Qr => "QR-код",
-        Tab::Notes => "Заметки",
-        Tab::Calendar => "Календарь",
-        Tab::Remind => "Напоминания",
-        Tab::Todo => "Дела",
-        Tab::Tools => "Инструменты",
-        _ => "",
-    }
+fn hidden_page_name(_t: Tab) -> &'static str {
+    ""
 }
 
-/// Разделы панели: значок, название, страницы (первая — главная раздела) и показывать ли страницы
-/// рядом текстом (иначе они открываются из карточек и плиток, а в шапке — «‹ раздел · страница»).
 #[allow(clippy::type_complexity)]
-const NAV: [(&str, &str, &[(Tab, &str)], bool); 4] = [
-    (
-        "\u{E80F}",
-        "Сейчас",
-        &[(Tab::Home, "Сейчас"), (Tab::Music, "Музыка"), (Tab::Weather, "Погода"), (Tab::Inbox, "Уведомления"), (Tab::Shot, "Снимок"), (Tab::Clip, "Буфер")],
-        false,
-    ),
-    // игровые функции — то, чего нет у других островков: пинг, «матч найден», итог игры
-    ("\u{E7FC}", "Игра", &[(Tab::Game, "Игра")], false),
-    ("\u{E7F4}", "Система", &[(Tab::Pult, "Пульт"), (Tab::Sound, "Звук"), (Tab::System, "Монитор"), (Tab::Control, "Управление")], true),
+const NAV: [(&str, &str, &[(Tab, &str)], bool); 5] = [
+    ("\u{E80F}", "Сейчас", &[(Tab::Home, "Сейчас"), (Tab::Weather, "Погода"), (Tab::Shot, "Снимок"), (Tab::Clip, "Буфер")], false),
+    ("\u{E767}", "Звук", &[(Tab::Sound, "Микшер"), (Tab::Music, "Плеер")], true),
+    ("\u{E7FC}", "Игра", &[(Tab::Game, "Сеть"), (Tab::System, "Монитор"), (Tab::Pult, "Пульт"), (Tab::Control, "Управление")], true),
+    ("\u{E8BD}", "Входящие", &[(Tab::Inbox, "Уведомления")], false),
     ("\u{E713}", "Настройки", &[(Tab::Settings, "Настройки")], false),
 ];
 
-/// Номер раздела NAV, в котором лежит страница. Полный match: новую страницу компилятор не даст забыть.
-/// Спрятанные страницы для «органайзера» (календарь, дела, напоминания, заметки, таймер, QR, полка,
-/// ИИ, Джарвис) в разделах не показываются — их код на месте, но попасть туда из панели нельзя.
 fn nav_group(t: Tab) -> usize {
     match t {
-        Tab::Home | Tab::Music | Tab::Weather | Tab::Inbox | Tab::Shot | Tab::Clip => 0,
-        Tab::Game => 1,
-        Tab::Pult | Tab::Control | Tab::Sound | Tab::System => 2,
-        Tab::Settings => 3,
-        Tab::Calendar | Tab::Remind | Tab::Todo | Tab::Tools | Tab::Timer | Tab::Notes | Tab::Shelf | Tab::Qr | Tab::Ai | Tab::Jarvis => 0,
+        Tab::Home | Tab::Weather | Tab::Shot | Tab::Clip => 0,
+        Tab::Sound | Tab::Music => 1,
+        Tab::Game | Tab::System | Tab::Pult | Tab::Control => 2,
+        Tab::Inbox => 3,
+        Tab::Settings => 4,
     }
 }
 
@@ -10702,210 +7637,6 @@ mod nav_tests {
                 assert_eq!(nav_group(*t), gi, "страница «{}» не в своём разделе", g.1);
             }
         }
-    }
-}
-
-/// Строки карточки «Дальше»: (когда, что, скоро ли). Сначала напоминания с этого момента до конца
-/// завтрашнего дня по времени, потом незакрытые дела: просроченные и на сегодня, затем без срока.
-fn agenda_rows(reminders: &[store::Reminder], todos: &[store::Todo], now: chrono::NaiveDateTime, max: usize) -> Vec<(String, String, bool)> {
-    use chrono::TimeZone;
-    let today = now.date();
-    let end = (today + chrono::Duration::days(2)).and_hms_opt(0, 0, 0).unwrap_or(now);
-    let mut out = Vec::new();
-    let mut rem: Vec<(chrono::NaiveDateTime, &str)> = reminders
-        .iter()
-        .filter_map(|r| chrono::Local.timestamp_opt(r.at, 0).single().map(|d| (d.naive_local(), r.text.as_str())))
-        .filter(|(at, _)| *at >= now && *at < end)
-        .collect();
-    rem.sort_by_key(|x| x.0);
-    for (at, text) in rem.into_iter().take(max) {
-        let mins = (at - now).num_minutes();
-        let when = if at.date() == today { at.format("%H:%M").to_string() } else { format!("завтра {}", at.format("%H:%M")) };
-        out.push((when, text.to_string(), mins <= 60));
-    }
-    let key = today.format("%Y-%m-%d").to_string();
-    let mut due: Vec<&store::Todo> = todos.iter().filter(|t| !t.done).collect();
-    // просроченные и сегодняшние — первыми, потом без срока, будущие — в конце
-    due.sort_by_key(|t| match t.due.as_deref() {
-        Some(d) if d <= key.as_str() => 0,
-        None => 1,
-        Some(_) => 2,
-    });
-    for t in due {
-        if out.len() >= max {
-            break;
-        }
-        let late = t.due.as_deref().is_some_and(|d| d < key.as_str());
-        let when = match t.due.as_deref() {
-            Some(d) if d < key.as_str() => "просрочено".to_string(),
-            Some(d) if d == key.as_str() => "сегодня".to_string(),
-            _ => "дело".to_string(),
-        };
-        out.push((when, t.text.clone(), late));
-    }
-    out
-}
-
-#[cfg(test)]
-mod agenda_tests {
-    use super::*;
-    #[test]
-    fn reminders_first_then_todos() {
-        use chrono::TimeZone;
-        let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap().and_hms_opt(15, 0, 0).unwrap();
-        let at = |h: u32, d: u32| chrono::Local.from_local_datetime(&chrono::NaiveDate::from_ymd_opt(2026, 11, d).unwrap().and_hms_opt(h, 0, 0).unwrap()).single().unwrap().timestamp();
-        let reminders = vec![
-            store::Reminder { text: "созвон".into(), at: at(18, 24), repeat: 0 },
-            store::Reminder { text: "прошлое".into(), at: at(9, 24), repeat: 0 },
-            store::Reminder { text: "врач".into(), at: at(9, 25), repeat: 0 },
-            store::Reminder { text: "далеко".into(), at: at(9, 28), repeat: 0 },
-        ];
-        let todos = vec![
-            store::Todo { text: "без срока".into(), done: false, due: None },
-            store::Todo { text: "сделано".into(), done: true, due: None },
-            store::Todo { text: "вчерашнее".into(), done: false, due: Some("2026-11-23".into()) },
-        ];
-        let rows = agenda_rows(&reminders, &todos, now, 5);
-        let texts: Vec<&str> = rows.iter().map(|r| r.1.as_str()).collect();
-        assert_eq!(texts, ["созвон", "врач", "вчерашнее", "без срока"]);
-        assert_eq!(rows[0].0, "18:00");
-        assert_eq!(rows[1].0, "завтра 09:00");
-        assert_eq!(rows[2].0, "просрочено");
-        // не больше max
-        assert_eq!(agenda_rows(&reminders, &todos, now, 2).len(), 2);
-        assert!(agenda_rows(&[], &[], now, 3).is_empty());
-    }
-}
-
-/// Опрос Windows в фоновом потоке: окно не ждёт медленных вызовов (корзина будит уснувшие диски,
-/// микшер открывает каждую звуковую программу), а забирает готовый ответ на следующих кадрах.
-struct Probe<T> {
-    rx: Option<std::sync::mpsc::Receiver<T>>,
-    at: Option<Instant>,
-}
-
-impl<T: Send + 'static> Probe<T> {
-    fn new() -> Self {
-        Probe { rx: None, at: None }
-    }
-
-    /// Запускает опрос, если с прошлого прошло `every` и прошлый уже ответил.
-    fn kick(&mut self, every: Duration, ctx: &egui::Context, f: impl FnOnce() -> T + Send + 'static) {
-        if self.rx.is_some() || self.at.is_some_and(|t| t.elapsed() < every) {
-            return;
-        }
-        self.at = Some(Instant::now());
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.rx = Some(rx);
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            // звук и оболочка Windows работают через COM — в новом потоке его нужно включить (и выключить)
-            let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }.is_ok();
-            let v = f();
-            if com {
-                unsafe { windows::Win32::System::Com::CoUninitialize() };
-            }
-            let _ = tx.send(v);
-            ctx.request_repaint();
-        });
-    }
-
-    /// Готовый ответ, если пришёл.
-    fn take(&mut self) -> Option<T> {
-        match self.rx.as_ref()?.try_recv() {
-            Ok(v) => {
-                self.rx = None;
-                Some(v)
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.rx = None;
-                None
-            }
-        }
-    }
-
-    /// После действия пользователя: ответ, который уже в пути, устарел — выбрасываем его, а следующий
-    /// опрос откладываем на обычный срок. Не «сразу»: колесо над ползунком дёргает это каждый кадр,
-    /// и каждый шаг запускал бы новый поток с полным перебором программ.
-    fn reset(&mut self) {
-        self.rx = None;
-        self.at = Some(Instant::now());
-    }
-}
-
-/// Утренняя сводка: «3 дела · созвон в 18:30 · дождь около 15:00». None — если сказать нечего.
-/// `hours` — почасовой прогноз, `city_hour` — текущий час в городе погоды.
-fn morning_brief(reminders: &[store::Reminder], todos: &[store::Todo], hours: &[weather::Hour], now: chrono::NaiveDateTime, city_hour: u32) -> Option<String> {
-    use chrono::TimeZone;
-    let mut parts: Vec<String> = Vec::new();
-    let key = now.date().format("%Y-%m-%d").to_string();
-    let open = todos.iter().filter(|t| !t.done && t.due.as_deref().is_none_or(|d| d <= key.as_str())).count();
-    if open > 0 {
-        parts.push(count_word(open, "дело", "дела", "дел"));
-    }
-    let end = (now.date() + chrono::Duration::days(1)).and_hms_opt(0, 0, 0).unwrap_or(now);
-    let next = reminders
-        .iter()
-        .filter_map(|r| chrono::Local.timestamp_opt(r.at, 0).single().map(|d| (d.naive_local(), r.text.as_str())))
-        .filter(|(at, _)| *at > now && *at < end)
-        .min_by_key(|x| x.0);
-    if let Some((at, text)) = next {
-        parts.push(format!("{} в {}", short_label(text, 18), at.format("%H:%M")));
-    }
-    // первый дождливый час сегодня (до полуночи), начиная с текущего. Прогноз может начинаться
-    // с прошлого часа (скачан в 07:55, а сейчас 08:05) — ищем текущий среди первых; нет его (прогноз
-    // устарел, например вчерашний) — про дождь молчим
-    let start = hours.iter().take(3).position(|h| h.hour == city_hour);
-    let rain = start.and_then(|s| hours[s..].iter().take_while(|h| h.hour >= city_hour).find(|h| h.rain >= 60.0));
-    if let Some(h) = rain {
-        let snow = matches!(h.code, 71..=77 | 85 | 86);
-        parts.push(format!("{} около {:02}:00", if snow { "снег" } else { "дождь" }, h.hour));
-    }
-    (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-#[cfg(test)]
-mod morning_brief_tests {
-    use super::*;
-    #[test]
-    fn says_only_what_matters() {
-        use chrono::TimeZone;
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 24).unwrap();
-        let now = day.and_hms_opt(8, 0, 0).unwrap();
-        let ts = |h: u32| chrono::Local.from_local_datetime(&day.and_hms_opt(h, 30, 0).unwrap()).single().unwrap().timestamp();
-        let rem = vec![store::Reminder { text: "созвон".into(), at: ts(18), repeat: 0 }];
-        let todos = vec![
-            store::Todo { text: "a".into(), done: false, due: None },
-            store::Todo { text: "b".into(), done: false, due: Some("2026-11-24".into()) },
-            store::Todo { text: "c".into(), done: false, due: Some("2026-11-30".into()) },
-            store::Todo { text: "d".into(), done: true, due: None },
-        ];
-        let h = |hour: u32, rain: f64| weather::Hour { hour, temp: 0.0, rain, code: 61 };
-        let hours = vec![h(8, 10.0), h(9, 20.0), h(15, 70.0), h(16, 80.0)];
-        assert_eq!(morning_brief(&rem, &todos, &hours, now, 8).as_deref(), Some("2 дела · созвон в 18:30 · дождь около 15:00"));
-        // сказать нечего
-        assert_eq!(morning_brief(&[], &[], &[h(8, 0.0)], now, 8), None);
-        // прогноз через полночь: завтрашние часы (0, 1…) не считаем сегодняшними
-        assert_eq!(morning_brief(&[], &[], &[h(22, 0.0), h(23, 0.0), h(0, 90.0)], day.and_hms_opt(22, 0, 0).unwrap(), 22), None);
-        // прогноз начинается с прошлого часа — дождь всё равно находится
-        assert_eq!(morning_brief(&[], &[], &[h(7, 0.0), h(8, 0.0), h(12, 70.0)], now, 8).as_deref(), Some("дождь около 12:00"));
-        // устаревший (вчерашний) прогноз — про дождь молчим
-        assert_eq!(morning_brief(&[], &[], &[h(22, 90.0), h(23, 90.0)], now, 8), None);
-    }
-}
-
-/// Сколько интернета не должно быть, чтобы пилюля сказала «нет сети» (короткие сбои Windows бывают).
-const NET_ALARM: Duration = Duration::from_secs(10);
-
-/// «42 с», «3:05», «1 ч 05 м» — сколько длилось.
-fn fmt_gone(s: u64) -> String {
-    if s < 60 {
-        format!("{s} с")
-    } else if s < 3600 {
-        format!("{}:{:02}", s / 60, s % 60)
-    } else {
-        format!("{} ч {:02} м", s / 3600, s % 3600 / 60)
     }
 }
 
@@ -11047,186 +7778,6 @@ const NOTE_UNDO: Duration = Duration::from_secs(8);
 
 const TODOS_FULL: &str = "В списке 60 несделанных дел — закройте или удалите какое-нибудь";
 
-/// Добавляет дело в начало списка. Больше 60 — сначала уходит самое старое сделанное;
-/// если все 60 не сделаны, дело не добавляется (false), чтобы молча не потерять чужое.
-fn push_todo(list: &mut Vec<store::Todo>, todo: store::Todo) -> bool {
-    if list.len() >= 60 {
-        match list.iter().rposition(|t| t.done) {
-            Some(i) => {
-                list.remove(i);
-            }
-            None => return false,
-        }
-    }
-    list.insert(0, todo);
-    true
-}
-
-#[cfg(test)]
-mod push_todo_tests {
-    use super::*;
-    #[test]
-    fn drops_done_first_and_never_undone() {
-        let t = |s: &str, done: bool| store::Todo { text: s.into(), done, due: None };
-        let mut list: Vec<store::Todo> = (0..60).map(|i| t(&i.to_string(), i == 10)).collect();
-        assert!(push_todo(&mut list, t("новое", false)));
-        assert_eq!(list.len(), 60);
-        assert_eq!(list[0].text, "новое");
-        assert!(list.iter().all(|x| x.text != "10"), "ушло сделанное");
-        // сделанных нет — не добавляем
-        assert!(!push_todo(&mut list, t("ещё", false)));
-        assert_eq!(list.len(), 60);
-    }
-}
-
-/// Дела выбранного дня для ленты «День»: (номер в списке, просрочено ли).
-/// Срок этим днём; на сегодня — ещё просроченные и без срока (незакрытые). Незакрытые первыми.
-fn todos_for_day(todos: &[store::Todo], sel: chrono::NaiveDate, today: chrono::NaiveDate) -> Vec<(usize, bool)> {
-    let key = sel.format("%Y-%m-%d").to_string();
-    let tkey = today.format("%Y-%m-%d").to_string();
-    let mut out: Vec<(usize, bool)> = todos
-        .iter()
-        .enumerate()
-        .filter_map(|(i, t)| {
-            let due = t.due.as_deref();
-            let on_day = due == Some(key.as_str());
-            let late = !t.done && due.is_some_and(|d| d < tkey.as_str());
-            let floating = sel == today && !t.done && (due.is_none() || late);
-            (on_day || floating).then_some((i, late))
-        })
-        .collect();
-    out.sort_by_key(|&(i, _)| todos[i].done);
-    out
-}
-
-#[cfg(test)]
-mod todos_for_day_tests {
-    use super::*;
-    #[test]
-    fn today_collects_floating_and_late() {
-        let d = |day: u32| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap();
-        let t = |text: &str, done: bool, due: Option<&str>| store::Todo { text: text.into(), done, due: due.map(Into::into) };
-        let todos = vec![
-            t("сделано сегодня", true, Some("2026-11-24")),
-            t("без срока", false, None),
-            t("вчера", false, Some("2026-11-23")),
-            t("пятница", false, Some("2026-11-27")),
-            t("сделано без срока", true, None),
-        ];
-        assert_eq!(todos_for_day(&todos, d(24), d(24)), vec![(1, false), (2, true), (0, false)]);
-        assert_eq!(todos_for_day(&todos, d(27), d(24)), vec![(3, false)]);
-        assert!(todos_for_day(&todos, d(25), d(24)).is_empty());
-    }
-}
-
-/// Что добавить из единого поля страницы «День».
-#[derive(Debug, PartialEq)]
-enum DayAdd {
-    Todo(String, Option<chrono::NaiveDate>),
-    Note(String),
-    Remind(String, chrono::NaiveDateTime),
-}
-
-/// Разбор поля «День» для выбранного дня `sel`:
-/// - быстрые команды как в поиске («дело …», «заметка …», «напомни …»);
-/// - есть время («18:30 созвон», «созвон в 9:00») — напоминание на выбранный день;
-/// - иначе дело; срок из текста («до пятницы», «завтра») или выбранный день, если он не сегодня.
-///
-/// Для другого дня время переносится на `sel`, кроме «через N мин», «завтра» и «послезавтра» — там дата своя.
-fn day_input(text: &str, sel: chrono::NaiveDate, now: chrono::NaiveDateTime) -> Option<DayAdd> {
-    let t = text.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let today = now.date();
-    let low = t.to_lowercase();
-    // целыми словами: «позавтракать» — не «завтра», «перейти через дорогу» — не «через 15 мин»
-    let words: Vec<&str> = low.split_whitespace().collect();
-    let rel = words.windows(2).any(|p| p[0] == "через" && (p[1].parse::<f64>().is_ok() || p[1].starts_with("мин") || p[1].starts_with('ч')));
-    let own_date = rel || words.iter().any(|w| *w == "завтра" || *w == "послезавтра");
-    // своё число у дня — выбранный (или сегодня: тогда прошедшее время не уезжает молча на завтра,
-    // а честно говорит «уже прошло»)
-    let redate = |at: chrono::NaiveDateTime| if own_date { at } else { sel.and_time(at.time()) };
-    // какое время в тексте: «9:00» однозначно; «9.30» — только с двумя цифрами минут («1.5 л» — не время)
-    // и не после «до» («отчёт до 5.12» — срок 5 декабря, а не 05:12)
-    let colon_time = words.iter().any(|w| chrono::NaiveTime::parse_from_str(w, "%H:%M").is_ok());
-    let dot_time = words.iter().enumerate().any(|(i, w)| {
-        let ok = w.split_once('.').is_some_and(|(h, m)| (1..=2).contains(&h.len()) && m.len() == 2 && chrono::NaiveTime::parse_from_str(w, "%H.%M").is_ok());
-        ok && (i == 0 || words[i - 1] != "до")
-    });
-    let quick = parse_quick(t, now).or_else(|| match parse_quick(&format!("напомни {t}"), now) {
-        Some(Quick::Remind(s, at)) if colon_time || dot_time || rel => Some(Quick::Remind(s, at)),
-        _ => None,
-    });
-    // одно время без текста («18:30») — не дело «18:30»: пусть впишут, о чём напомнить
-    if quick.is_none() && (colon_time || dot_time) && words.len() <= 2 {
-        return None;
-    }
-    Some(match quick {
-        Some(Quick::Remind(s, at)) => DayAdd::Remind(s, redate(at)),
-        Some(Quick::Note(s)) => DayAdd::Note(s),
-        Some(Quick::Todo(src)) => {
-            let (s, due) = parse_due(&src, today);
-            DayAdd::Todo(s, due.or((sel != today).then_some(sel)))
-        }
-        None => {
-            let (s, due) = parse_due(t, today);
-            DayAdd::Todo(s, due.or((sel != today).then_some(sel)))
-        }
-    })
-}
-
-#[cfg(test)]
-mod day_input_tests {
-    use super::*;
-    #[test]
-    fn one_field_understands_everything() {
-        let d = |m: u32, day: u32| chrono::NaiveDate::from_ymd_opt(2026, m, day).unwrap();
-        let now = d(11, 24).and_hms_opt(15, 0, 0).unwrap();
-        let at = |day: chrono::NaiveDate, h: u32, mi: u32| day.and_hms_opt(h, mi, 0).unwrap();
-        // время — напоминание сегодня
-        assert_eq!(day_input("18:30 созвон", d(11, 24), now), Some(DayAdd::Remind("созвон".into(), at(d(11, 24), 18, 30))));
-        assert_eq!(day_input("созвон в 18:30", d(11, 24), now), Some(DayAdd::Remind("созвон".into(), at(d(11, 24), 18, 30))));
-        // выбран другой день — время переносится на него
-        assert_eq!(day_input("9:00 врач", d(11, 28), now), Some(DayAdd::Remind("врач".into(), at(d(11, 28), 9, 0))));
-        // «завтра» и «через» — своя дата, даже если выбран другой день
-        assert_eq!(day_input("завтра 9:00 врач", d(11, 28), now), Some(DayAdd::Remind("врач".into(), at(d(11, 25), 9, 0))));
-        assert_eq!(day_input("через 15 мин чай", d(11, 28), now), Some(DayAdd::Remind("чай".into(), at(d(11, 24), 15, 15))));
-        assert_eq!(day_input("врач завтра в 9:00", d(11, 24), now), Some(DayAdd::Remind("врач".into(), at(d(11, 25), 9, 0))));
-        // «позавтракать» — не «завтра»: переносится на выбранный день
-        assert_eq!(day_input("9:00 позавтракать", d(11, 28), now), Some(DayAdd::Remind("позавтракать".into(), at(d(11, 28), 9, 0))));
-        // «1.5 л» — не время
-        assert_eq!(day_input("купить 1.5 л молока", d(11, 24), now), Some(DayAdd::Todo("купить 1.5 л молока".into(), None)));
-        // время с точкой и двумя цифрами — время, даже со словом «завтра»
-        assert_eq!(day_input("зал 9.30 завтра", d(11, 24), now), Some(DayAdd::Remind("зал".into(), at(d(11, 25), 9, 30))));
-        // сегодня прошедшее время не уезжает на завтра молча — остаётся сегодня (дальше скажут «уже прошло»)
-        assert_eq!(day_input("9:00 врач", d(11, 24), now), Some(DayAdd::Remind("врач".into(), at(d(11, 24), 9, 0))));
-        // одно время без текста — не дело
-        assert_eq!(day_input("18:30", d(11, 24), now), None);
-        assert_eq!(day_input("в 18:30", d(11, 24), now), None);
-        // «перейти через дорогу» — не «через N минут»
-        assert!(matches!(day_input("перейти через дорогу", d(11, 24), now), Some(DayAdd::Todo(..))));
-        // без времени — дело: сегодня без срока, другой день — срок этим днём
-        assert_eq!(day_input("купить хлеб", d(11, 24), now), Some(DayAdd::Todo("купить хлеб".into(), None)));
-        assert_eq!(day_input("купить хлеб", d(11, 28), now), Some(DayAdd::Todo("купить хлеб".into(), Some(d(11, 28)))));
-        // срок из текста главнее выбранного дня
-        assert!(matches!(day_input("отчёт до 5.12", d(11, 28), now), Some(DayAdd::Todo(_, Some(x))) if x == d(12, 5)));
-        // команды из поиска
-        assert_eq!(day_input("заметка идея", d(11, 24), now), Some(DayAdd::Note("идея".into())));
-        assert_eq!(day_input("дело позвонить", d(11, 24), now), Some(DayAdd::Todo("позвонить".into(), None)));
-        assert_eq!(day_input("   ", d(11, 24), now), None);
-    }
-}
-
-/// Вероятность осадков в ближайший час (прогноз почасовой: текущий и следующий час), если она 50 % и выше.
-/// Берутся только часы `now_hour` и следующий: если прогноз устарел (офлайн), подсказки нет.
-/// Второе значение — снег (коды 71–77, 85–86), а не дождь.
-fn rain_soon(hours: &[weather::Hour], now_hour: u32) -> Option<(u8, bool)> {
-    let near: Vec<&weather::Hour> = hours.iter().take(3).filter(|h| h.hour == now_hour % 24 || h.hour == (now_hour + 1) % 24).collect();
-    let top = near.iter().max_by(|a, b| a.rain.total_cmp(&b.rain))?;
-    (top.rain >= 50.0).then(|| (top.rain.round().min(100.0) as u8, matches!(top.code, 71..=77 | 85 | 86)))
-}
-
 #[cfg(test)]
 mod rain_tests {
     use super::*;
@@ -11310,11 +7861,6 @@ fn fs_settle(raw: bool) -> Duration {
 const WIN_SHRINK_AFTER: Duration = Duration::from_millis(350);
 
 /// Дополнительная пауза перед повтором записи заметок после `fails` неудач подряд (сверх 1,5 с), не больше 30 с в сумме.
-fn notes_retry_delay(fails: u32) -> Duration {
-    let total = store::FLUSH_AFTER.saturating_mul(1u32 << fails.min(5)).min(Duration::from_secs(30));
-    total.saturating_sub(store::FLUSH_AFTER)
-}
-
 /// Через сколько снова проверить занятый буфер: первые 2 с — каждые 100 мс, дальше — раз в секунду.
 fn clip_busy_retry(busy_for: Duration) -> Duration {
     if busy_for < Duration::from_secs(2) { Duration::from_millis(100) } else { Duration::from_secs(1) }
@@ -11360,15 +7906,6 @@ fn should_push(last: Option<Instant>, now: Instant, released: bool) -> bool {
 const REINDEX_EVERY: Duration = Duration::from_secs(600);
 
 /// Открыта ли страница QR-кода.
-fn qr_page_open(mode: Mode, tab: Tab) -> bool {
-    mode == Mode::Panel && tab == Tab::Qr
-}
-
-/// Ушли со страницы QR в этом кадре.
-fn qr_left(was_open: bool, open: bool) -> bool {
-    was_open && !open
-}
-
 /// Имя текстуры значка: одно на путь, где бы значок ни показывался.
 fn icon_tex_name(path: &str) -> String {
     format!("icon-{path}")
@@ -11423,40 +7960,6 @@ mod fix_tests {
     use super::*;
     fn d(y: i32, m: u32, dd: u32) -> chrono::NaiveDate {
         chrono::NaiveDate::from_ymd_opt(y, m, dd).unwrap()
-    }
-
-    #[test]
-    fn shelf_add_moves_to_front_without_dupes() {
-        let mut l: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
-        let out = shelf_add(&mut l, "b".into());
-        assert_eq!(l, vec!["b", "a", "c"]);
-        assert!(out.is_empty());
-        shelf_add(&mut l, "z".into());
-        assert_eq!(l, vec!["z", "b", "a", "c"]);
-    }
-
-    #[test]
-    fn shelf_add_limits_to_30_and_returns_evicted() {
-        let mut l: Vec<String> = (0..30).map(|i| i.to_string()).collect();
-        let out = shelf_add(&mut l, "new".into());
-        assert_eq!(l.len(), 30);
-        assert_eq!(l[0], "new");
-        assert_eq!(out, vec!["29".to_string()]);
-        let out = shelf_add(&mut l, "5".into());
-        assert!(out.is_empty());
-        assert_eq!(l.len(), 30);
-        assert_eq!(l.iter().filter(|p| *p == "5").count(), 1);
-    }
-
-    #[test]
-    fn qr_long_cyrillic_errors_without_panic() {
-        let s: String = std::iter::repeat('я').take(3000).collect();
-        assert!(qr_encode(&s).is_none());
-    }
-
-    #[test]
-    fn qr_emoji_encodes() {
-        assert!(qr_encode("😀🎉🚀").is_some());
     }
 
     #[test]
@@ -11556,11 +8059,6 @@ fn due_date_label(due: chrono::NaiveDate) -> (String, u8) {
 }
 
 /// Новое дело из строки: срок вынимается из текста.
-fn new_todo(text: &str) -> store::Todo {
-    let (text, due) = parse_due(text, chrono::Local::now().date_naive());
-    store::Todo { text, done: false, due: due.map(|d| d.format("%Y-%m-%d").to_string()) }
-}
-
 /// «Сон через 29:41» — подпись отложенного действия питания.
 fn power_timer_label(action: &str, secs_left: u64) -> String {
     let name = if action == "sleep" { "Сон" } else { "Блокировка" };
@@ -11676,13 +8174,6 @@ fn occurrences_in<T: chrono::TimeZone>(start: chrono::NaiveDateTime, from_naive:
 }
 
 /// То же для пояса машины.
-fn occurrences(r: &store::Reminder, from: i64, to: i64) -> Vec<i64> {
-    use chrono::TimeZone;
-    let local = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&chrono::Local).naive_local());
-    let (Some(start), Some(from_naive)) = (local(r.at), local(from)) else { return Vec::new() };
-    occurrences_in(start, from_naive, r.at, r.repeat, from, to, 64, |x| chrono::Local.from_local_datetime(&x))
-}
-
 /// Новый срок сработавшего повторяющегося напоминания — строго позже `stamp`.
 /// В двусмысленный осенний час «первый из двух» мог дать момент раньше текущего,
 /// и напоминание удалялось навсегда; теперь проматываем дальше.
@@ -11820,106 +8311,6 @@ fn pause_toggle(end: Option<Instant>, paused: Option<Duration>, now: Instant) ->
     }
 }
 
-#[cfg(test)]
-mod timer_tests {
-    use super::*;
-
-    #[test]
-    fn finish_on_time_and_after_sleep() {
-        let s = Duration::from_secs;
-        let z = Some(Duration::ZERO);
-        let sleep = Some(s(2 * 3600));
-        // без сна опоздание само по себе ничего не значит
-        assert_eq!(timer_finish(None, s(0), z), TimerFinish::Done);
-        assert_eq!(timer_finish(None, s(59), z), TimerFinish::Done);
-        assert_eq!(timer_finish(None, s(61), z), TimerFinish::Done);
-        assert_eq!(timer_finish(Some((false, 2)), s(61), z), TimerFinish::Break(3));
-        assert_eq!(timer_finish(Some((true, 3)), s(61), z), TimerFinish::Work(3));
-        // спали и срок прошёл во сне
-        assert_eq!(timer_finish(None, s(61), sleep), TimerFinish::Slept);
-        assert_eq!(timer_finish(Some((false, 2)), s(61), sleep), TimerFinish::Slept);
-        assert_eq!(timer_finish(Some((true, 3)), s(61), sleep), TimerFinish::Slept);
-        // спали, но срок наступил уже после пробуждения
-        assert_eq!(timer_finish(Some((false, 2)), s(59), sleep), TimerFinish::Break(3));
-        assert_eq!(timer_finish(Some((true, 3)), s(59), sleep), TimerFinish::Work(3));
-        // короткий «сон» до минуты не считается
-        assert_eq!(timer_finish(None, s(3600), Some(s(60))), TimerFinish::Done);
-    }
-
-    #[test]
-    fn rare_frames_are_not_sleep() {
-        // остров скрыт, кадры редкие: заметили срок через 5 минут, но компьютер не спал
-        let late = Duration::from_secs(5 * 60);
-        assert_eq!(timer_finish(Some((false, 0)), late, Some(Duration::ZERO)), TimerFinish::Break(1));
-    }
-
-    #[test]
-    fn fallback_without_clock() {
-        let m = |x: u64| Duration::from_secs(x * 60);
-        assert_eq!(timer_finish(Some((false, 0)), m(9), None), TimerFinish::Break(1));
-        assert_eq!(timer_finish(Some((false, 0)), m(11), None), TimerFinish::Slept);
-        assert_eq!(timer_finish(None, m(9), None), TimerFinish::Done);
-    }
-
-    #[test]
-    fn slept_between_clocks() {
-        use sys::{slept_between, SleepClock};
-        let a = SleepClock { tick_ms: 1_000, unbiased_100ns: 50_000_000 };
-        // обычный ход: оба часа прошли 10 минут
-        let b = SleepClock { tick_ms: 1_000 + 600_000, unbiased_100ns: 50_000_000 + 600 * 10_000_000 };
-        assert_eq!(slept_between(a, b), Duration::ZERO);
-        // сон 2 часа: tick прошёл 2 ч 10 мин, unbiased — 10 мин
-        let b = SleepClock { tick_ms: 1_000 + 600_000 + 7_200_000, unbiased_100ns: 50_000_000 + 600 * 10_000_000 };
-        assert_eq!(slept_between(a, b), Duration::from_secs(7200));
-        // часы «назад» — ноль, без паники
-        let b = SleepClock { tick_ms: 0, unbiased_100ns: 0 };
-        assert_eq!(slept_between(a, b), Duration::ZERO);
-        let b = SleepClock { tick_ms: 2_000, unbiased_100ns: 0 };
-        assert_eq!(slept_between(a, b), Duration::from_secs(1));
-    }
-
-    #[test]
-    fn credit_boundaries() {
-        let t = 25.0 * 60.0;
-        assert_eq!(focus_credit(t, t - 299.0, true), None); // 4:59
-        assert_eq!(focus_credit(t, t - 300.0, true), Some(5)); // 5:00
-        assert_eq!(focus_credit(t, 0.0, true), Some(25));
-        assert_eq!(focus_credit(5.0 * 60.0, 0.0, false), None); // перерыв не засчитывается
-        assert_eq!(focus_credit(t, t + 10.0, true), None);
-    }
-
-    #[test]
-    fn pause_round_trip() {
-        let now = Instant::now();
-        let end = now + Duration::from_secs(90);
-        let (e, p) = pause_toggle(Some(end), None, now);
-        assert_eq!((e, p), (None, Some(Duration::from_secs(90))));
-        let later = now + Duration::from_secs(1000);
-        let (e, p) = pause_toggle(e, p, later);
-        assert_eq!((e, p), (Some(later + Duration::from_secs(90)), None));
-        assert_eq!(pause_toggle(Some(now), None, later), (None, Some(Duration::ZERO)));
-        assert_eq!(pause_toggle(None, None, now), (None, None));
-    }
-
-    #[test]
-    fn minutes_ok() {
-        assert!(!timer_minutes_ok(0.0));
-        assert!(!timer_minutes_ok(-1.0));
-        assert!(!timer_minutes_ok(f64::NAN));
-        assert!(!timer_minutes_ok(f64::INFINITY));
-        assert!(timer_minutes_ok(1440.0));
-        assert!(!timer_minutes_ok(1440.01));
-        assert!(timer_minutes_ok(0.5));
-    }
-
-    #[test]
-    fn secs_format() {
-        assert_eq!(fmt_secs(0), "00:00");
-        assert_eq!(fmt_secs(59), "00:59");
-        assert_eq!(fmt_secs(3600), "1:00:00");
-        assert_eq!(fmt_secs(86400), "24:00:00");
-    }
-}
 
 /// Демо отложенного сна: секунд до срока, без ухода в минус при 0 минут.
 fn power_demo_secs(m: u64) -> u64 {
@@ -12057,16 +8448,6 @@ mod dst_tests {
     fn occ_at_after_window_empty() {
         assert!(occ(t(2026, 12, 1, 9, 0), 1, t(2026, 11, 1, 0, 0), t(2026, 11, 8, 0, 0)).is_empty());
     }
-    #[test]
-    fn day_marks_daily_from_yesterday() {
-        use chrono::Local;
-        let today = Local::now().date_naive();
-        let y = (today - chrono::Duration::days(1)).and_hms_opt(12, 0, 0).unwrap();
-        let r = store::Reminder { text: "x".into(), at: resolve_here(y).unwrap().timestamp(), repeat: 1 };
-        let ds = resolve_here(today.and_hms_opt(0, 0, 0).unwrap()).unwrap().timestamp();
-        let de = resolve_here((today + chrono::Duration::days(1)).and_hms_opt(0, 0, 0).unwrap()).unwrap().timestamp();
-        assert_eq!(day_marks(&[r], ds, de - ds).len(), 1);
-    }
 }
 
 #[cfg(test)]
@@ -12085,25 +8466,6 @@ mod review_fix_tests {
         assert!(!timer_minutes_ok(24.0 * 60.0 + 1.0));
         assert!(timer_minutes_ok(0.5));
         assert!(timer_minutes_ok(24.0 * 60.0));
-    }
-}
-
-#[cfg(test)]
-mod wifi_qr_tests {
-    use super::*;
-    #[test]
-    fn escapes_special() {
-        assert_eq!(wifi_escape("HomeNet"), "HomeNet");
-        assert_eq!(wifi_escape(r#"a\b;c,d:e"f"#), r#"a\\b\;c\,d\:e\"f"#);
-        assert_eq!(wifi_escape("Дача 5G"), "Дача 5G");
-    }
-    #[test]
-    fn payload_format() {
-        assert_eq!(wifi_payload("HomeNet", "example123", true), "WIFI:T:WPA;S:HomeNet;P:example123;;");
-        assert_eq!(wifi_payload("Cafe;Free", "", false), "WIFI:T:nopass;S:Cafe\\;Free;;");
-        // без пароля пароль не попадает в код, даже если вписан
-        assert_eq!(wifi_payload("Open", "secret", false), "WIFI:T:nopass;S:Open;;");
-        assert_eq!(wifi_payload("  ", "x", true), "");
     }
 }
 
@@ -12128,60 +8490,6 @@ mod actions_row_tests {
         assert_eq!(hide_action(&IDS, &s(&["region", "full", "ocr"]), "qr"), s(&["region", "full", "ocr"]));
         // неизвестное не добавляем
         assert_eq!(hide_action(&IDS, &[], "zzz"), Vec::<String>::new());
-    }
-}
-
-#[cfg(test)]
-mod timer_pause_tests {
-    use super::*;
-    #[test]
-    fn view_running_paused_idle() {
-        let now = Instant::now();
-        // идёт: осталось 30 из 60 секунд
-        let (s, f, live, paused) = timer_view(Some(now + Duration::from_secs(30)), None, 60.0, now);
-        assert_eq!((s, live, paused), (30, true, false));
-        assert!((f - 0.5).abs() < 0.01);
-        // пауза: остаток 15 из 60
-        let (s, f, live, paused) = timer_view(None, Some(Duration::from_secs(15)), 60.0, now);
-        assert_eq!((s, live, paused), (15, false, true));
-        assert!((f - 0.25).abs() < 0.01);
-        // ничего
-        assert_eq!(timer_view(None, None, 60.0, now), (0, 0.0, false, false));
-    }
-    #[test]
-    fn formats() {
-        assert_eq!(fmt_secs(0), "00:00");
-        assert_eq!(fmt_secs(125), "02:05");
-        assert_eq!(fmt_secs(3725), "1:02:05");
-    }
-}
-
-#[cfg(test)]
-mod repeat_tests {
-    use super::*;
-    fn t(y: i32, m: u32, d: u32, h: u32) -> chrono::NaiveDateTime {
-        chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, 0, 0).unwrap()
-    }
-    #[test]
-    fn next_terms() {
-        // 20 ноября 2026 — пятница
-        assert_eq!(next_due(t(2026, 11, 20, 9), 0, t(2026, 11, 20, 9)), None);
-        assert_eq!(next_due(t(2026, 11, 20, 9), 1, t(2026, 11, 20, 9)), Some(t(2026, 11, 21, 9)));
-        assert_eq!(next_due(t(2026, 11, 20, 9), 2, t(2026, 11, 20, 9)), Some(t(2026, 11, 23, 9)));
-        assert_eq!(next_due(t(2026, 11, 20, 9), 3, t(2026, 11, 20, 9)), Some(t(2026, 11, 27, 9)));
-        // конец месяца и года
-        assert_eq!(next_due(t(2026, 1, 31, 8), 1, t(2026, 1, 31, 8)), Some(t(2026, 2, 1, 8)));
-        assert_eq!(next_due(t(2026, 12, 28, 8), 3, t(2026, 12, 28, 8)), Some(t(2027, 1, 4, 8)));
-        // будни: суббота сама по себе переходит на понедельник
-        assert_eq!(next_due(t(2026, 11, 21, 9), 2, t(2026, 11, 21, 9)), Some(t(2026, 11, 23, 9)));
-    }
-    #[test]
-    fn skips_missed() {
-        // компьютер был выключен три дня — следующий срок первый после «сейчас»
-        assert_eq!(next_due(t(2026, 11, 10, 9), 1, t(2026, 11, 13, 12)), Some(t(2026, 11, 14, 9)));
-        assert_eq!(next_due(t(2026, 11, 2, 9), 3, t(2026, 11, 20, 10)), Some(t(2026, 11, 23, 9)));
-        assert_eq!(repeat_name(2), "по будням");
-        assert_eq!(repeat_name(9), "без повтора");
     }
 }
 
@@ -12322,57 +8630,6 @@ mod quiet_tests {
         assert_eq!(preset_index(0.995), Some(3));
         assert_eq!(preset_index(0.252), Some(0));
         assert_eq!(preset_index(0.4), None);
-    }
-}
-
-#[cfg(test)]
-mod day_strip_tests {
-    use super::*;
-    fn r(text: &str, at: i64) -> store::Reminder {
-        store::Reminder { text: text.into(), at, repeat: 0 }
-    }
-    #[test]
-    fn marks_only_today_sorted() {
-        let day = 1_000_000;
-        let list = [r("завтра", day + 86_400), r("вечер", day + 64_800), r("вчера", day - 1), r("утро", day + 21_600), r("полночь", day)];
-        let m = day_marks(&list, day, 86_400);
-        assert_eq!(m.len(), 3);
-        assert_eq!(m[0], (0.0, "полночь".to_string()));
-        assert_eq!(m[1], (0.25, "утро".to_string()));
-        assert_eq!(m[2], (0.75, "вечер".to_string()));
-        assert!(day_marks(&[], day, 86_400).is_empty());
-    }
-    #[test]
-    fn marks_on_25_hour_day() {
-        let day = 1_000_000;
-        let len = 90_000;
-        let list = [r("поздно", day + 86_400 + 1_800), r("середина", day + 45_000), r("завтра", day + 90_000)];
-        let m = day_marks(&list, day, len);
-        assert_eq!(m.len(), 2);
-        assert_eq!(m[0], (0.5, "середина".to_string()));
-        assert_eq!(m[1], (0.98, "поздно".to_string()));
-    }
-    #[test]
-    fn apply_city_sets_all() {
-        let mut cfg = store::Settings::default();
-        cfg.city = "Старый".into();
-        apply_city(&mut cfg, "Минден", 52.3, 8.9, "Minden, DE");
-        assert_eq!(cfg.city, "Минден");
-        assert_eq!(cfg.lat, Some(52.3));
-        assert_eq!(cfg.lon, Some(8.9));
-        assert_eq!(cfg.city_name, "Minden, DE");
-        assert!(cfg.city_checked);
-    }
-    #[test]
-    fn russian_plural() {
-        assert_eq!(dela_word(1), "1 дело");
-        assert_eq!(dela_word(3), "3 дела");
-        assert_eq!(dela_word(5), "5 дел");
-        assert_eq!(dela_word(11), "11 дел");
-        assert_eq!(dela_word(12), "12 дел");
-        assert_eq!(dela_word(21), "21 дело");
-        assert_eq!(dela_word(104), "104 дела");
-        assert_eq!(dela_word(0), "0 дел");
     }
 }
 
@@ -12573,47 +8830,31 @@ fn icon_disc(p: &egui::Painter, center: Pos2, radius: f32, top: [u8; 3], bottom:
     p.text(center, Align2::CENTER_CENTER, glyph, FontId::proportional(size), Color32::WHITE);
 }
 
-/// Маленькая стеклянная капсула — кнопка, карточка, выбранная вкладка. k — яркость (0…1.3).
+/// Матовая карточка/кнопка: тонкая полупрозрачная заливка + деликатный hairline-бордер.
 fn glass_chip(p: &egui::Painter, r: Rect, radius: f32, k: f32) {
-    use egui::epaint::{Vertex, WHITE_UV};
-    // плоская тема: без стеклянного градиента и светлой обводки — едва заметная тёплая заливка,
-    // при наведении чуть светлее. Блоки отделяет воздух, а не коробки
-    if theme().flat {
-        // заливка пропорциональна k: невыбранная вкладка (k = 0) — без плашки, наведение и выбор заметны
-        let a = (0.065 * k).clamp(0.0, 0.10);
-        if a <= 0.002 {
-            return;
-        }
-        let c = theme().fg;
-        p.rect_filled(r, Rounding::same(radius), rgba(c[0], c[1], c[2], (a * 255.0) as u8));
+    if k <= 0.01 {
         return;
     }
-    const N: usize = 6;
-    let white = |a: f32| rgba(255, 255, 255, (a.clamp(0.0, 1.0) * 255.0) as u8);
-    let edge = contour(r, radius, 0.0, N);
-    let inner = contour(r, radius, 1.2f32.min(radius - 0.3), N);
-    let m = edge.len() as u32;
-    let mut mesh = egui::Mesh::default();
-    let fill = |y: f32| white((0.13 - 0.07 * ((y - r.top()) / r.height()).clamp(0.0, 1.0)) * k);
-    for (pos, _) in &edge {
-        mesh.vertices.push(Vertex { pos: *pos, uv: WHITE_UV, color: fill(pos.y) });
+    let round = Rounding::same(radius);
+    if theme().flat {
+        let a = (0.055 * k).clamp(0.0, 0.11);
+        let c = theme().fg;
+        p.rect_filled(r, round, rgba(c[0], c[1], c[2], (a * 255.0) as u8));
+        if k > 0.25 {
+            p.rect_stroke(r, round, Stroke::new(1.0_f32, rgba(255, 255, 255, ((0.08 * k).clamp(0.0, 0.16) * 255.0) as u8)));
+        }
+        return;
     }
-    mesh.vertices.push(Vertex { pos: r.center(), uv: WHITE_UV, color: fill(r.center().y) });
-    for i in 0..m {
-        mesh.indices.extend_from_slice(&[i, (i + 1) % m, m]);
+    let fill_a = (0.052 * k).clamp(0.0, 0.13);
+    p.rect_filled(r, round, rgba(255, 255, 255, (fill_a * 255.0) as u8));
+    let stroke_a = (0.075 * (0.65 + 0.55 * k)).clamp(0.0, 0.19);
+    p.rect_stroke(r, round, Stroke::new(1.0_f32, rgba(255, 255, 255, (stroke_a * 255.0) as u8)));
+    // тончайший верхний блик — даёт глубину без дешёвого градиентного пластика
+    if k > 0.35 && r.width() > radius * 2.5 {
+        let y = r.top() + 1.0;
+        let pad = radius.min(r.width() * 0.3);
+        p.line_segment([pos2(r.left() + pad, y), pos2(r.right() - pad, y)], Stroke::new(1.0_f32, rgba(255, 255, 255, (0.09 * k.min(1.1) * 255.0) as u8)));
     }
-    let base = mesh.vertices.len() as u32;
-    for i in 0..edge.len() {
-        let n = edge[i].1;
-        let a = (0.10 + 0.26 * (-n.y).max(0.0) + 0.07 * n.y.max(0.0)) * (0.6 + 0.5 * k);
-        mesh.vertices.push(Vertex { pos: edge[i].0, uv: WHITE_UV, color: white(a) });
-        mesh.vertices.push(Vertex { pos: inner[i].0, uv: WHITE_UV, color: Color32::TRANSPARENT });
-    }
-    for i in 0..m {
-        let (a, b) = (base + i * 2, base + (i + 1) % m * 2);
-        mesh.indices.extend_from_slice(&[a, b, a + 1, b, b + 1, a + 1]);
-    }
-    p.add(egui::Shape::mesh(mesh));
 }
 
 /// Тонкий ползунок: дорожка утолщается под курсором, значение меняется перетаскиванием и колесом мыши.
@@ -13072,19 +9313,22 @@ fn fit_text(p: &egui::Painter, text: &str, font: FontId, max_w: f32) -> String {
     s
 }
 
-/// Светлый Segoe UI — крупные цифры.
+/// Среднее/полужирное начертание (Inter Medium / SemiBold).
 fn light(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name("light".into()))
 }
 
 fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")));
+    fonts.font_data.insert("inter-med".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Medium.ttf")));
+    fonts.font_data.insert("inter-semi".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")));
+
+    // иконки: сначала Windows 11 Segoe Fluent Icons, затем фолбэк на symbols / Win10 mdl2
     let dir = format!("{}/Fonts", std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".into()));
     let mut have = std::collections::HashSet::new();
     for (name, file) in [
-        ("segoe", "segoeui.ttf"),
-        ("segoe-semi", "seguisb.ttf"),
-        ("segoe-light", "segoeuil.ttf"),
+        ("fluent", "SegoeIcons.ttf"),
         ("symbols", "seguisym.ttf"),
         ("icons", "segmdl2.ttf"),
     ] {
@@ -13093,16 +9337,16 @@ fn setup_fonts(ctx: &egui::Context) {
             have.insert(name);
         }
     }
-    // у каждого начертания один и тот же хвост: символы, значки, затем встроенные шрифты
     let fallback: Vec<String> = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
     let chain = |first: &[&str]| -> Vec<String> {
-        let mut v: Vec<String> = first.iter().chain(["symbols", "icons"].iter()).filter(|n| have.contains(*n)).map(|n| n.to_string()).collect();
+        let mut v: Vec<String> = first.iter().map(|s| (*s).to_string()).collect();
+        v.extend(["fluent", "icons", "symbols"].iter().filter(|n| have.contains(*n)).map(|n| (*n).to_string()));
         v.extend(fallback.iter().cloned());
         v
     };
-    fonts.families.insert(egui::FontFamily::Proportional, chain(&["segoe"]));
-    fonts.families.insert(egui::FontFamily::Name("semi".into()), chain(&["segoe-semi", "segoe"]));
-    fonts.families.insert(egui::FontFamily::Name("light".into()), chain(&["segoe-light", "segoe"]));
+    fonts.families.insert(egui::FontFamily::Proportional, chain(&["inter"]));
+    fonts.families.insert(egui::FontFamily::Name("semi".into()), chain(&["inter-semi", "inter-med", "inter"]));
+    fonts.families.insert(egui::FontFamily::Name("light".into()), chain(&["inter-med", "inter-semi", "inter"]));
     ctx.set_fonts(fonts);
 }
 
@@ -13322,33 +9566,6 @@ fn fix_layout(text: &str) -> String {
     out
 }
 
-/// Показывать ли на полке миниатюру вместо значка: png/jpg до 40 МБ, файл на месте и это не папка.
-fn shelf_thumb_ok(path: &str, size: Option<u64>) -> bool {
-    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "png" | "jpg" | "jpeg") && size.is_some_and(|b| b <= 40 << 20)
-}
-
-/// Размер картинки w×h, вписанной в max_w×max_h с сохранением пропорций.
-fn thumb_fit(w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
-    if w == 0 || h == 0 {
-        return (0.0, 0.0);
-    }
-    let k = (max_w / w as f32).min(max_h / h as f32);
-    (w as f32 * k, h as f32 * k)
-}
-
-/// Читает картинку и уменьшает до 176 px по большей стороне: (ширина, высота, RGBA).
-fn load_thumb(path: &str) -> Option<(usize, usize, Vec<u8>)> {
-    // файл может быть чужим: ограничиваем размеры и память, чтобы маленький «раздутый» PNG не съел гигабайты
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_000);
-    limits.max_image_height = Some(16_000);
-    limits.max_alloc = Some(300 << 20);
-    let mut reader = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    reader.limits(limits);
-    let img = reader.decode().ok()?.thumbnail(176, 176).into_rgba8();
-    Some((img.width() as usize, img.height() as usize, img.into_raw()))
-}
 
 /// Рамка, протянутая мышью от a до b по миниатюре img, в координатах снимка size: [x0, y0, x1, y1), x1/y1 не включительно.
 /// Выход за край обрезается; рамка меньше двух точек миниатюры (просто щелчок) не считается.
@@ -13514,10 +9731,6 @@ mod recent_tests {
         assert!(recent_worthy(&Action::Launch("C:\\x.exe".into())));
         assert!(recent_worthy(&Action::Url("https://ya.ru".into())));
         assert!(recent_worthy(&Action::Copy("42".into())));
-        assert!(recent_worthy(&Action::Timer(5.0)));
-        assert!(!recent_worthy(&Action::Ask("вопрос".into())));
-        assert!(!recent_worthy(&Action::Quick(Quick::Note("личное".into()))));
-        assert!(!recent_worthy(&Action::Quick(Quick::Todo("дело".into()))));
     }
 }
 
@@ -13546,31 +9759,6 @@ mod inbox_filter_tests {
     }
 }
 
-#[cfg(test)]
-mod shelf_thumb_tests {
-    use super::*;
-
-    #[test]
-    fn which_files_get_thumbs() {
-        assert!(shelf_thumb_ok("C:\\Windows\\Web\\Wallpaper\\Theme1\\img1.jpg", Some(500_000)));
-        assert!(shelf_thumb_ok("D:\\a\\Снимок.PNG", Some(1)));
-        assert!(shelf_thumb_ok("x.jpeg", Some(10)));
-        assert!(!shelf_thumb_ok("x.gif", Some(10)));
-        assert!(!shelf_thumb_ok("C:\\папка.jpg", Some(u64::MAX)), "папка с «картиночным» именем");
-        assert!(!shelf_thumb_ok("x.png", None), "файла нет");
-        assert!(!shelf_thumb_ok("x.png", Some(41 << 20)), "слишком большой");
-        assert!(!shelf_thumb_ok("png", Some(10)));
-    }
-
-    #[test]
-    fn fit_keeps_aspect() {
-        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
-        assert!(near(thumb_fit(1920, 1080, 88.0, 46.0), (81.7778, 46.0)));
-        assert!(near(thumb_fit(100, 400, 88.0, 46.0), (11.5, 46.0)));
-        assert!(near(thumb_fit(4000, 100, 88.0, 46.0), (88.0, 2.2)));
-        assert_eq!(thumb_fit(0, 0, 88.0, 46.0), (0.0, 0.0));
-    }
-}
 
 #[cfg(test)]
 mod clip_transform_tests {
@@ -13604,21 +9792,6 @@ mod clip_transform_tests {
 mod cache_lock_tests {
     use super::*;
     use std::collections::HashSet;
-
-    #[test]
-    fn qr_cache_reuses_and_recomputes() {
-        let mut c: Option<QrCache> = None;
-        assert!(qr_cached(&mut c, "abc").is_some());
-        // подменяем данные: повтор с тем же текстом не должен пересчитывать
-        if let Some((_, Some((_, v)))) = c.as_mut() {
-            v.clear();
-        }
-        assert!(qr_cached(&mut c, "abc").unwrap().1.is_empty());
-        assert!(!qr_cached(&mut c, "другое").unwrap().1.is_empty());
-        let long: String = std::iter::repeat('я').take(3000).collect();
-        assert!(qr_cached(&mut c, &long).is_none());
-        assert_eq!(c.as_ref().map(|(t, v)| (t == &long, v.is_none())), Some((true, true)));
-    }
 
     #[test]
     fn qr_kind_case_insensitive_and_safe() {
@@ -13659,22 +9832,6 @@ mod bg_tests {
     use super::*;
 
     #[test]
-    fn qr_page_open_only_panel_qr() {
-        assert!(qr_page_open(Mode::Panel, Tab::Qr));
-        assert!(!qr_page_open(Mode::Panel, Tab::Home));
-        assert!(!qr_page_open(Mode::Pill, Tab::Qr));
-        assert!(!qr_page_open(Mode::Palette, Tab::Qr));
-    }
-
-    #[test]
-    fn qr_left_detects_leaving_only() {
-        assert!(qr_left(true, false));
-        assert!(!qr_left(true, true));
-        assert!(!qr_left(false, false));
-        assert!(!qr_left(false, true));
-    }
-
-    #[test]
     fn icon_tex_name_uses_path() {
         assert_eq!(icon_tex_name(r"C:\a.exe"), r"icon-C:\a.exe");
     }
@@ -13700,14 +9857,6 @@ mod bg_tests {
         assert_eq!(icon_limit(true), ICON_STALL_REMOTE);
         assert_eq!(ICON_STALL_LOCAL, Duration::from_secs(5));
         assert_eq!(ICON_STALL_REMOTE, Duration::from_secs(15));
-    }
-
-    #[test]
-    fn notes_retry_delay_grows_to_30s() {
-        assert_eq!(notes_retry_delay(1) + store::FLUSH_AFTER, store::FLUSH_AFTER * 2);
-        assert!(notes_retry_delay(2) > notes_retry_delay(1));
-        assert_eq!(notes_retry_delay(10) + store::FLUSH_AFTER, Duration::from_secs(30));
-        assert_eq!(notes_retry_delay(u32::MAX) + store::FLUSH_AFTER, Duration::from_secs(30));
     }
 
     #[test]
@@ -13857,30 +10006,6 @@ mod frame_tests {
 #[cfg(test)]
 mod brigade_a_tests {
     use super::*;
-    fn r(text: &str, at: i64, repeat: u8) -> store::Reminder {
-        store::Reminder { text: text.into(), at, repeat }
-    }
-    #[test]
-    fn reminders_key_changes() {
-        let a = vec![r("купить", 100, 0), r("позвонить", 200, 1)];
-        let k = reminders_key(&a, 0, 1000);
-        assert_eq!(k, reminders_key(&a.clone(), 0, 1000));
-        assert_ne!(k, reminders_key(&a, 0, 1001));
-        assert_ne!(k, reminders_key(&a, 1, 1000));
-        assert_ne!(k, reminders_key(&a[..1], 0, 1000));
-        // текст той же длины, но другой — ключ обязан смениться
-        let mut c = a.clone();
-        c[0].text = "абвгде".into();
-        let mut d = a.clone();
-        d[0].text = "ежзийк".into();
-        assert_ne!(reminders_key(&c, 0, 1000), reminders_key(&d, 0, 1000));
-        let mut e = a.clone();
-        e[1].repeat = 2;
-        assert_ne!(k, reminders_key(&e, 0, 1000));
-        let mut f = a.clone();
-        f[1].at = 201;
-        assert_ne!(k, reminders_key(&f, 0, 1000));
-    }
     #[test]
     fn fmt_num_edges() {
         assert_eq!(fmt_num(2.5), "2.5");

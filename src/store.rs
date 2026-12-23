@@ -1,4 +1,4 @@
-//! Настройки и заметки в %APPDATA%\Ostrovok, автозапуск.
+//! Настройки в %APPDATA%\Ostrovok и автозапуск.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -12,33 +12,13 @@ pub struct Settings {
     /// город выбран новой версией (или уже перепроверен по часовому поясу) — больше его не трогаем
     #[serde(default)]
     pub city_checked: bool,
-    /// минуты «Фокуса» по дням: («2026-11-17», 75), последние 60 дней
-    #[serde(default)]
-    pub focus_log: Vec<(String, u32)>,
-    /// день последней утренней сводки «ГГГГ-ММ-ДД» — показывается раз в день
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub brief_day: String,
     /// раздачи игр, о которых уже сказали («steam:1222140»), — плашка о каждой только раз
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub free_seen: Vec<String>,
-    /// города для мировых часов под календарём
-    #[serde(default)]
-    pub world: Vec<String>,
     #[serde(default)]
     pub lat: Option<f64>,
     #[serde(default)]
     pub lon: Option<f64>,
-    /// ключ Claude API, введённый пользователем в настройках
-    #[serde(default)]
-    pub api_key: String,
-    /// чат, который открывается в браузере: claude, gemini или chatgpt
-    #[serde(default)]
-    pub ai_site: String,
-    #[serde(default)]
-    pub reminders: Vec<Reminder>,
-    /// файлы на полке
-    #[serde(default)]
-    pub shelf: Vec<String>,
     /// номер персонажа в пилюле
     #[serde(default)]
     pub character: u8,
@@ -72,29 +52,24 @@ pub struct Settings {
     /// показывать остров и поверх полноэкранных игр и видео
     #[serde(default)]
     pub over_games: bool,
-    /// «Не беспокоить» из «Пульта»: уведомления копятся тихо, переживает перезапуск
+    /// «Не беспокоить»: уведомления копятся тихо, переживает перезапуск
     #[serde(default)]
     pub dnd: bool,
     /// не рисовать в пилюле дождь и снег по погоде
     #[serde(default)]
     pub no_wx: bool,
-    /// список дел
-    #[serde(default)]
-    pub todos: Vec<Todo>,
-    /// прозрачность стекла, 1…100; 0 — не задана (тогда 60)
+    /// плотность стекла, 1…100; 0 — не задана (тогда 84)
     #[serde(default)]
     pub clear: u8,
     /// не обновляться с GitHub самостоятельно
     #[serde(default)]
     pub no_update: bool,
     /// автозапуск выключен галочкой в настройках (по умолчанию — запускать вместе с Windows).
-    /// Само желание хранится здесь, а не только в реестре: запись в реестре стирает антивирус
-    /// или она устаревает после переноса файла — тогда остров восстанавливает её при запуске
     #[serde(default)]
     pub no_autostart: bool,
-    /// тёплую тему «Кофе» уже предложили (включили один раз тем, у кого стояла тема по умолчанию)
+    /// разовый переход на тему «Графит» при обновлении с 0.2.x
     #[serde(default)]
-    pub warm_offered: bool,
+    pub graphite_v3: bool,
     /// новогоднее настроение выключено (по умолчанию в сезон оно включено)
     #[serde(default)]
     pub ny_off: bool,
@@ -110,7 +85,7 @@ pub struct Settings {
     /// версия, которая запускалась в прошлый раз, — чтобы сказать «обновлено»
     #[serde(default)]
     pub last_version: String,
-    /// номер темы оформления
+    /// номер темы оформления (0 — Графит)
     #[serde(default)]
     pub theme: u8,
     /// закреплённые записи буфера обмена — переживают перезапуск
@@ -119,35 +94,6 @@ pub struct Settings {
     /// «Недавнее» строки поиска: только тексты запросов, не больше пяти
     #[serde(default)]
     pub recent: Vec<String>,
-    /// папка с движком и моделями Джарвиса; пусто — рядом с настройками
-    #[serde(default)]
-    pub jarvis_dir: String,
-    /// размер модели Джарвиса: small, medium или large
-    #[serde(default)]
-    pub jarvis_model: String,
-    /// считать только на процессоре, без видеокарты
-    #[serde(default)]
-    pub jarvis_cpu: bool,
-    /// Джарвис отвечает только текстом, без голоса
-    #[serde(default)]
-    pub jarvis_mute: bool,
-    /// постоянно слушать микрофон и откликаться на слово «Джарвис»
-    #[serde(default)]
-    pub jarvis_listen: bool,
-    /// облачный мозг: адрес сервера с протоколом чата OpenAI; пусто — думать только на компьютере
-    #[serde(default)]
-    pub jarvis_url: String,
-    /// ключ для этого сервера (своему посреднику не нужен)
-    #[serde(default)]
-    pub jarvis_key: String,
-    /// имя модели на сервере (посредник подставляет сам)
-    #[serde(default)]
-    pub jarvis_remote_model: String,
-    /// свой ключ Fish Audio и номер голоса: если заданы, ответы озвучивает их сервер
-    #[serde(default)]
-    pub fish_key: String,
-    #[serde(default)]
-    pub fish_voice: String,
 }
 
 /// Место острова на одном мониторе: ключ монитора и начало поля острова в пикселях экрана.
@@ -162,30 +108,6 @@ pub struct Spot {
 pub struct PinnedApp {
     pub name: String,
     pub path: String,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Todo {
-    pub text: String,
-    #[serde(default)]
-    pub done: bool,
-    /// срок «ГГГГ-ММ-ДД», если указан
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub due: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Reminder {
-    pub text: String,
-    /// время срабатывания, секунды с 1970 года
-    pub at: i64,
-    /// повтор: 0 — нет, 1 — каждый день, 2 — по будням, 3 — каждую неделю
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub repeat: u8,
-}
-
-fn is_zero(v: &u8) -> bool {
-    *v == 0
 }
 
 /// Подмена каталога данных (для тестов).
@@ -246,8 +168,6 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> 
 /// Настройки не прочитались по непонятной причине — в этом запуске их не перезаписываем,
 /// чтобы не затереть настоящие пустыми.
 static NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Заметки не прочитались — в этом запуске их не перезаписываем.
-static NOTES_NO_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// settings.json.bak в этом запуске уже обновлялся (или решено не обновлять).
 static BAK_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -429,43 +349,6 @@ fn test_free() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{due_flush, Flush, FLUSH_AFTER};
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn due_flush_thresholds() {
-        let t0 = Instant::now();
-        assert_eq!(due_flush(None, t0), Flush::Idle);
-        assert_eq!(due_flush(Some(t0), t0), Flush::WaitFor(FLUSH_AFTER));
-        assert_eq!(due_flush(Some(t0), t0 + Duration::from_millis(1490)), Flush::WaitFor(Duration::from_millis(10)));
-        assert_eq!(due_flush(Some(t0), t0 + Duration::from_millis(1500)), Flush::Save);
-        assert_eq!(due_flush(Some(t0), t0 + Duration::from_secs(10)), Flush::Save);
-    }
-
-    #[test]
-    fn continuous_typing_saves_regularly() {
-        // правка каждые 100 мс в течение 5 с; флаг ставится только если пуст
-        let t0 = Instant::now();
-        let mut dirty: Option<Instant> = None;
-        let mut saves = vec![];
-        for i in 0..=50u64 {
-            let now = t0 + Duration::from_millis(i * 100);
-            dirty.get_or_insert(now);
-            if due_flush(dirty, now) == Flush::Save {
-                assert!(now.duration_since(dirty.unwrap()) <= FLUSH_AFTER, "правка ждала дольше 1.5 с");
-                saves.push(now);
-                dirty = None;
-            }
-        }
-        assert!(saves.len() >= 3, "сохранений: {}", saves.len());
-        let mut prev = t0;
-        for s in &saves {
-            // между сохранениями — 1.5 с плюс не более одного шага набора
-            assert!(s.duration_since(prev) <= FLUSH_AFTER + Duration::from_millis(100), "интервал слишком велик");
-            prev = *s;
-        }
-    }
-
     #[test]
     fn atomic_write_replaces_file() {
         let dir = std::env::temp_dir().join(format!("ostrovok-test-{}", std::process::id()));
@@ -516,7 +399,6 @@ mod data_tests {
         std::fs::create_dir_all(&d).unwrap();
         *OVERRIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(d.clone());
         NO_SAVE.store(false, Ordering::Relaxed);
-        NOTES_NO_SAVE.store(false, Ordering::Relaxed);
         BAK_DONE.store(false, Ordering::Relaxed);
         *LOAD_WARN.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Tmp(d, g)
@@ -530,23 +412,8 @@ mod data_tests {
         let mut s = Settings::default();
         s.city = "Снимокград".into();
         s.save();
-        // успешно записанные настройки снимок не держит — при выходе из Windows их не переписываем
-        set_snapshot_notes(&["первая".to_string(), "вторая".to_string()]);
-        assert_eq!(write_snapshot(), 1);
-        assert_eq!(load_notes(), vec!["первая".to_string(), "вторая".to_string()]);
         assert_eq!(Settings::load().city, "Снимокград");
         no_tmp(&t.0);
-        clear_snapshot();
-    }
-
-    #[test]
-    fn snapshot_respects_notes_no_save() {
-        let t = tmp("snap-nosave");
-        clear_snapshot();
-        set_snapshot_notes(&["x".to_string()]);
-        NOTES_NO_SAVE.store(true, Ordering::Relaxed);
-        assert_eq!(write_snapshot(), 0);
-        assert!(!t.0.join("notes.txt").exists());
         clear_snapshot();
     }
 
@@ -561,20 +428,29 @@ mod data_tests {
     fn settings_roundtrip() {
         let t = tmp("rt");
         let mut s = Settings::default();
-        s.todos.push(Todo { text: "дело".into(), done: true, due: Some("2026-11-18".into()) });
-        s.shelf.push(r"C:\файл.txt".into());
-        s.reminders.push(Reminder { text: "звонок".into(), at: 42, repeat: 1 });
+        s.city = "Москва".into();
+        s.pins.push("текст".into());
+        s.theme = 2;
         s.save();
         BAK_DONE.store(false, Ordering::Relaxed); // «следующий запуск»
         s.save();
         let l = Settings::load();
-        assert_eq!(l.todos[0].text, "дело");
-        assert!(l.todos[0].done);
-        assert_eq!(l.todos[0].due.as_deref(), Some("2026-11-18"));
-        assert_eq!(l.shelf, s.shelf);
-        assert_eq!((l.reminders[0].at, l.reminders[0].repeat), (42, 1));
+        assert_eq!(l.city, "Москва");
+        assert_eq!(l.pins, vec!["текст"]);
+        assert_eq!(l.theme, 2);
         assert!(t.0.join("settings.json.bak").exists());
         no_tmp(&t.0);
+    }
+
+    #[test]
+    fn legacy_settings_ignore_removed_fields() {
+        let t = tmp("legacy");
+        let old = r#"{"city":"Minden","theme":6,"clear":96,"todos":[{"text":"x"}],"jarvis_dir":"foo","api_key":"bar"}"#;
+        std::fs::write(t.0.join("settings.json"), old).unwrap();
+        let s = Settings::load();
+        assert_eq!(s.city, "Minden");
+        assert_eq!(s.theme, 6);
+        assert_eq!(s.clear, 96);
     }
 
     #[test]
@@ -601,45 +477,15 @@ mod data_tests {
     fn corrupt_restores_from_bak() {
         let t = tmp("restore");
         let mut s = Settings::default();
-        s.todos.push(Todo { text: "важное".into(), done: false, due: None });
+        s.pins.push("важное".into());
         s.save();
         BAK_DONE.store(false, Ordering::Relaxed); // «следующий запуск»
-        s.save(); // теперь .bak содержит дела
+        s.save(); // теперь .bak содержит закреплённое
         std::fs::write(t.0.join("settings.json"), b"\0\0\0").unwrap();
         let l = Settings::load();
-        assert_eq!(l.todos[0].text, "важное");
+        assert_eq!(l.pins[0], "важное");
         assert_eq!(baks(&t.0).len(), 1);
         assert!(LOAD_WARN.lock().unwrap().as_deref().unwrap().contains("восстановлены"));
-    }
-
-    #[test]
-    fn notes_roundtrip() {
-        let t = tmp("notes");
-        save_notes(&["первая".into(), "  ".into(), "вторая\nстрока".into()]);
-        assert_eq!(load_notes(), vec!["первая".to_string(), "вторая\nстрока".to_string()]);
-        no_tmp(&t.0);
-    }
-
-    #[test]
-    fn notes_bad_utf8_not_erased() {
-        let t = tmp("notes8");
-        std::fs::write(t.0.join("notes.txt"), b"hello \xff world").unwrap();
-        let n = load_notes();
-        assert_eq!(n.len(), 1);
-        assert!(n[0].starts_with("hello") && n[0].ends_with("world"));
-    }
-
-    #[test]
-    fn notes_bad_utf8_copy_survives_save() {
-        let t = tmp("notes8c");
-        let raw: &[u8] = b"hello \xff world";
-        std::fs::write(t.0.join("notes.txt"), raw).unwrap();
-        let n = load_notes();
-        save_notes(&n);
-        let copies: Vec<_> = std::fs::read_dir(&t.0).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("notes.txt.bak-")).collect();
-        assert_eq!(copies.len(), 1);
-        assert_eq!(std::fs::read(copies[0].path()).unwrap(), raw);
-        assert!(std::fs::read(t.0.join("notes.txt")).unwrap() != raw);
     }
 
     #[test]
@@ -686,272 +532,43 @@ mod data_tests {
 
     #[test]
     fn warnings_accumulate() {
-        let t = tmp("warn");
+        let _t = tmp("warn");
         add_warn("первое");
-        std::fs::create_dir_all(t.0.join("notes.txt")).unwrap();
-        let _ = load_notes();
+        add_warn("второе");
         let w = LOAD_WARN.lock().unwrap().clone().unwrap();
-        assert!(w.starts_with("первое\n") && w.contains("Заметки"), "{w}");
+        assert_eq!(w, "первое\nвторое");
     }
 
     #[test]
-    fn unreadable_notes_block_save() {
-        let t = tmp("notesdir");
-        // каталог вместо файла — чтение падает не с NotFound
-        std::fs::create_dir_all(t.0.join("notes.txt")).unwrap();
-        let _ = load_notes();
-        save_notes(&["x".into()]);
-        assert!(t.0.join("notes.txt").is_dir());
-        assert!(std::fs::read_to_string(t.0.join("errors.log")).unwrap().contains("notes.txt"));
+    fn run_value_quotes_spaces_and_cyrillic() {
+        let p = std::path::Path::new(r"C:\Program Files\Островок\ostrovok.exe");
+        assert_eq!(run_value(p), r#""C:\Program Files\Островок\ostrovok.exe""#);
     }
 }
 
-/// Разделитель заметок в файле: служебный знак «конец записи» на отдельной строке.
-/// Файл со старой единственной заметкой читается как одна заметка.
-const NOTE_SEP: &str = "\n\u{1E}\n";
-
-pub fn load_notes() -> Vec<String> {
-    let path = dir().join("notes.txt");
-    let mut text = String::new();
-    let mut failed = None;
-    for _ in 0..5 {
-        match std::fs::read(&path) {
-            Ok(b) => {
-                text = match String::from_utf8(b) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        // байты не UTF-8 — исходник откладываем, чтобы сохранение не стёрло его
-                        let b = e.into_bytes();
-                        if keep_corrupt_copy("notes.txt", &b) {
-                            log_err("notes.txt не в UTF-8 — копия сохранена в notes.txt.bak-*");
-                        } else {
-                            NOTES_NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
-                            log_err("notes.txt не в UTF-8, копию сделать не удалось — сохранение заметок отключено");
-                            add_warn("Заметки повреждены — копию сохранить не удалось, изменения не запишутся");
-                        }
-                        String::from_utf8_lossy(&b).into_owned()
-                    }
-                };
-                failed = None;
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                failed = None;
-                break;
-            }
-            Err(e) => {
-                failed = Some(e);
-                std::thread::sleep(std::time::Duration::from_millis(150));
-            }
-        }
-    }
-    if let Some(e) = failed {
-        NOTES_NO_SAVE.store(true, std::sync::atomic::Ordering::Relaxed);
-        log_err(&format!("notes.txt не читается ({e}) — сохранение заметок отключено"));
-        add_warn("Заметки не удалось прочитать — изменения в этом запуске не запишутся");
-    }
-    let list: Vec<String> = text.split(NOTE_SEP).map(str::to_string).filter(|n| !n.trim().is_empty()).collect();
-    if list.is_empty() { vec![String::new()] } else { list }
-}
-
-fn notes_text(notes: &[String]) -> String {
-    let kept: Vec<&str> = notes.iter().map(String::as_str).filter(|n| !n.trim().is_empty()).collect();
-    kept.join(NOTE_SEP)
-}
-
-fn write_notes_text(text: &str) -> bool {
-    // проверочный запуск не должен менять настоящие заметки; запрет — тоже «успех», чтобы не крутиться
-    if !test_free() || NOTES_NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    let _ = std::fs::create_dir_all(dir());
-    match write_atomic(&dir().join("notes.txt"), text.as_bytes()) {
-        Ok(()) => true,
-        Err(e) => {
-            log_err(&format!("не удалось записать notes.txt: {e}"));
-            false
-        }
-    }
-}
-
-/// Сохраняет заметки. false — запись не удалась (стоит повторить позже).
-pub fn save_notes(notes: &[String]) -> bool {
-    let text = notes_text(notes);
-    let ok = write_notes_text(&text);
-    if ok {
-        *SNAP_NOTES.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-    ok
-}
-
-/// Через сколько после первой несохранённой правки заметки пишутся на диск.
-pub const FLUSH_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
-
-#[derive(Debug, PartialEq)]
-pub enum Flush {
-    Save,
-    WaitFor(std::time::Duration),
-    Idle,
-}
-
-/// Пора ли сохранять заметки: `since` — момент первой несохранённой правки.
-pub fn due_flush(since: Option<std::time::Instant>, now: std::time::Instant) -> Flush {
-    match since {
-        None => Flush::Idle,
-        Some(t) => {
-            let el = now.saturating_duration_since(t);
-            if el >= FLUSH_AFTER { Flush::Save } else { Flush::WaitFor(FLUSH_AFTER - el) }
-        }
-    }
-}
-
-/// Снимок для записи при завершении сеанса Windows (без участия UI).
-static SNAP_NOTES: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Снимок настроек для записи при завершении сеанса Windows (без участия UI).
 static SNAP_SETTINGS: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
-
-/// Запомнить текущий текст несохранённых заметок.
-pub fn set_snapshot_notes(notes: &[String]) {
-    *SNAP_NOTES.lock().unwrap_or_else(|e| e.into_inner()) = Some(notes_text(notes));
-}
 
 #[cfg(test)]
 fn clear_snapshot() {
-    *SNAP_NOTES.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *SNAP_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Пишет снимок на диск (вызывается из WM_ENDSESSION). Возвращает число записанных файлов.
 pub fn write_snapshot() -> usize {
-    let mut n = 0;
     if !test_free() {
         return 0;
-    }
-    let notes = SNAP_NOTES.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(text) = notes {
-        if !NOTES_NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) && write_notes_text(&text) {
-            n += 1;
-        }
     }
     let settings = SNAP_SETTINGS.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(bytes) = settings {
         if !NO_SAVE.load(std::sync::atomic::Ordering::Relaxed) {
             let _ = std::fs::create_dir_all(dir());
             if write_atomic(&dir().join("settings.json"), &bytes).is_ok() {
-                n += 1;
+                return 1;
             }
         }
     }
-    n
-}
-
-/// Пункт чек-листа в заметке: номер строки, отмечен ли, текст после «[ ]».
-#[derive(Debug, PartialEq)]
-pub struct CheckItem {
-    pub line: usize,
-    pub done: bool,
-    pub label: String,
-}
-
-/// Разбирает строку «- [ ] текст» / «* [x] текст» (с отступом или без).
-fn parse_check(line: &str) -> Option<(bool, &str)> {
-    let t = line.trim_start();
-    let t = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "))?;
-    let (done, rest) = if let Some(r) = t.strip_prefix("[ ]") {
-        (false, r)
-    } else if let Some(r) = t.strip_prefix("[x]").or_else(|| t.strip_prefix("[X]")) {
-        (true, r)
-    } else {
-        return None;
-    };
-    if !(rest.is_empty() || rest.starts_with(' ')) {
-        return None;
-    }
-    Some((done, rest.trim()))
-}
-
-pub fn check_items(note: &str) -> Vec<CheckItem> {
-    note.lines()
-        .enumerate()
-        .filter_map(|(i, l)| parse_check(l).map(|(done, label)| CheckItem { line: i, done, label: label.to_string() }))
-        .collect()
-}
-
-/// (отмечено, всего)
-pub fn check_progress(note: &str) -> (usize, usize) {
-    let items = check_items(note);
-    (items.iter().filter(|c| c.done).count(), items.len())
-}
-
-/// Переключает отметку в строке `line`; прочий текст (и перевод строки в конце) не трогает.
-pub fn toggle_check(note: &str, line: usize) -> String {
-    let mut out: Vec<String> = note.split('\n').map(str::to_string).collect();
-    if let Some(l) = out.get_mut(line) {
-        if let Some((done, _)) = parse_check(l.trim_end_matches('\r')) {
-            // «[» стоит сразу после отступа и «- »: все символы там ASCII
-            let at = l.len() - l.trim_start().len() + 2;
-            l.replace_range(at..at + 3, if done { "[ ]" } else { "[x]" });
-        }
-    }
-    out.join("\n")
-}
-
-/// Строка для превью в списке: у пункта чек-листа без разметки «- [ ]».
-pub fn preview_line(line: &str) -> String {
-    parse_check(line).map_or_else(|| line.trim().to_string(), |(_, label)| label.to_string())
-}
-
-/// Добавляет пустой пункт в конец заметки.
-pub fn append_check(note: &str) -> String {
-    let base = note.trim_end_matches(['\n', '\r', ' ']);
-    if base.is_empty() { "- [ ] ".to_string() } else { format!("{base}\n- [ ] ") }
-}
-
-#[cfg(test)]
-mod check_tests {
-    use super::*;
-
-    #[test]
-    fn parses_items() {
-        let n = "Покупки\n- [ ] хлеб\n- [x] молоко\n  * [X] сыр\n-[ ] нет\n- [y] нет\n- [ ]слитно";
-        let it = check_items(n);
-        assert_eq!(it.len(), 3);
-        assert_eq!(it[0], CheckItem { line: 1, done: false, label: "хлеб".into() });
-        assert!(it[1].done && it[2].done);
-        assert_eq!(it[2].label, "сыр");
-        assert_eq!(check_progress(n), (2, 3));
-        assert_eq!(check_progress("просто текст"), (0, 0));
-    }
-
-    #[test]
-    fn toggles_only_that_line() {
-        let n = "T\n- [ ] а [ ] б\n- [X] в\n";
-        let a = toggle_check(n, 1);
-        assert_eq!(a, "T\n- [x] а [ ] б\n- [X] в\n");
-        assert_eq!(toggle_check(&a, 2), "T\n- [x] а [ ] б\n- [ ] в\n");
-        assert_eq!(toggle_check(n, 0), n);
-        assert_eq!(toggle_check(n, 99), n);
-        assert_eq!(toggle_check("- [ ] а\r\nб", 0), "- [x] а\r\nб");
-        assert_eq!(toggle_check("  * [X] а [x]", 0), "  * [ ] а [x]");
-    }
-
-    #[test]
-    fn preview_strips_markup() {
-        assert_eq!(preview_line("- [x] хлеб"), "хлеб");
-        assert_eq!(preview_line("  * [ ] сыр "), "сыр");
-        assert_eq!(preview_line("просто текст"), "просто текст");
-        assert_eq!(preview_line("- [ ]"), "");
-    }
-
-    #[test]
-    fn appends() {
-        assert_eq!(append_check(""), "- [ ] ");
-        assert_eq!(append_check("T\n\n"), "T\n- [ ] ");
-    }
-    #[test]
-    fn run_value_quotes_spaces_and_cyrillic() {
-        let p = std::path::Path::new(r"C:\Program Files\Островок\ostrovok.exe");
-        assert_eq!(run_value(p), r#""C:\Program Files\Островок\ostrovok.exe""#);
-    }
+    0
 }
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
