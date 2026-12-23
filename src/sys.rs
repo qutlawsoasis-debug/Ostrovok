@@ -2149,6 +2149,36 @@ pub fn window_exe(hwnd: isize) -> String {
     }
 }
 
+/// Как давно запущен процесс окна (None — не удалось узнать).
+pub fn window_process_age(hwnd: isize) -> Option<std::time::Duration> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(HWND(hwnd as *mut core::ffi::c_void), Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let ok = GetProcessTimes(h, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return None;
+        }
+        let now = GetSystemTimeAsFileTime();
+        let ft_u64 = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+        let diff_100ns = ft_u64(now).saturating_sub(ft_u64(created));
+        Some(std::time::Duration::from_nanos(diff_100ns.saturating_mul(100)))
+    }
+}
+
+/// Находится ли указанное окно прямо сейчас в фокусе.
+pub fn window_is_foreground(hwnd: isize) -> bool {
+    unsafe { GetForegroundWindow().0 as isize == hwnd }
+}
+
 /// Развернуть окно и вывести его вперёд (по щелчку пользователя по острову — право на это у нас есть).
 pub fn focus_window(hwnd: isize) {
     unsafe {

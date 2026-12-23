@@ -218,20 +218,20 @@ pub fn advice_tips(feels: f64, wind: f64, hours: &[Hour]) -> Vec<(Tip, String)> 
     if let Some((i, h)) = soon.iter().enumerate().find(|(_, h)| h.rain >= 50.0) {
         let snow = matches!(h.code, 71..=77 | 85 | 86);
         let text = match (snow, i == 0) {
-            (true, true) => "Сейчас снег — обувь, которая не промокнет".into(),
-            (true, false) => format!("Снег около {:02}:00 — обувь, которая не промокнет", h.hour),
-            (false, true) => "Сейчас дождь — возьмите зонт".into(),
-            (false, false) => format!("Дождь около {:02}:00 — возьмите зонт", h.hour),
+            (true, true) => "Сейчас снег".into(),
+            (true, false) => format!("Снег около {:02}:00", h.hour),
+            (false, true) => "Сейчас дождь".into(),
+            (false, false) => format!("Дождь около {:02}:00", h.hour),
         };
         out.push((if snow { Tip::Snow } else { Tip::Rain }, text));
     }
     let cold = soon.iter().map(|h| h.temp).fold(feels, f64::min);
     if cold <= -10.0 {
-        out.push((Tip::Cold, format!("Мороз до {}° — шапка и тёплая куртка", (cold.round() as i64).to_string().replace('-', "−"))));
+        out.push((Tip::Cold, format!("Мороз до {}°", (cold.round() as i64).to_string().replace('-', "−"))));
     } else if cold <= 5.0 {
-        out.push((Tip::Cold, "Прохладно — возьмите куртку".into()));
+        out.push((Tip::Cold, "Прохладно".into()));
     } else if feels >= 27.0 {
-        out.push((Tip::Hot, "Жарко — вода и лёгкая одежда".into()));
+        out.push((Tip::Hot, "Жарко".into()));
     }
     if wind >= 10.0 {
         out.push((Tip::Wind, format!("Сильный ветер {wind:.0} м/с")));
@@ -345,11 +345,11 @@ mod tests {
     #[test]
     fn advice_rain_later_and_now() {
         let h = hours(&[(14, 12.0, 0.0, 3), (15, 12.0, 20.0, 3), (16, 11.0, 70.0, 61), (17, 10.0, 80.0, 63)]);
-        assert_eq!(advice(12.0, 3.0, &h), vec!["Дождь около 16:00 — возьмите зонт".to_string()]);
+        assert_eq!(advice(12.0, 3.0, &h), vec!["Дождь около 16:00".to_string()]);
         let h = hours(&[(9, 12.0, 60.0, 61), (10, 12.0, 60.0, 61)]);
-        assert_eq!(advice(12.0, 3.0, &h), vec!["Сейчас дождь — возьмите зонт".to_string()]);
+        assert_eq!(advice(12.0, 3.0, &h), vec!["Сейчас дождь".to_string()]);
         let h = hours(&[(9, -3.0, 0.0, 3), (10, -3.0, 65.0, 73)]);
-        assert_eq!(advice(-3.0, 2.0, &h)[0], "Снег около 10:00 — обувь, которая не промокнет");
+        assert_eq!(advice(-3.0, 2.0, &h)[0], "Снег около 10:00");
     }
 
     #[test]
@@ -358,9 +358,9 @@ mod tests {
         let mut h = hours(&[(0, 18.0, 0.0, 1); 13]);
         h.push(Hour { hour: 13, temp: 18.0, rain: 90.0, code: 61 });
         assert!(advice(18.0, 2.0, &h).is_empty(), "погода комфортная — молчим");
-        assert_eq!(advice(-15.0, 2.0, &hours(&[(8, -12.0, 0.0, 0), (9, -16.0, 0.0, 0)])), vec!["Мороз до −16° — шапка и тёплая куртка".to_string()]);
-        assert_eq!(advice(4.0, 2.0, &[]), vec!["Прохладно — возьмите куртку".to_string()]);
-        assert_eq!(advice(29.0, 2.0, &[]), vec!["Жарко — вода и лёгкая одежда".to_string()]);
+        assert_eq!(advice(-15.0, 2.0, &hours(&[(8, -12.0, 0.0, 0), (9, -16.0, 0.0, 0)])), vec!["Мороз до −16°".to_string()]);
+        assert_eq!(advice(4.0, 2.0, &[]), vec!["Прохладно".to_string()]);
+        assert_eq!(advice(29.0, 2.0, &[]), vec!["Жарко".to_string()]);
         assert_eq!(advice(15.0, 12.4, &[]), vec!["Сильный ветер 12 м/с".to_string()]);
         // не больше двух подсказок
         let h = hours(&[(9, 2.0, 80.0, 61)]);

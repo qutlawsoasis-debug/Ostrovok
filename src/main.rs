@@ -795,9 +795,6 @@ struct App {
     /// где был курсор в прошлом кадре (в координатах поля) — стоящий курсор не требует кадров
     cursor_seen: Option<Pos2>,
     cursor_moved_at: Option<Instant>,
-    /// подсказки острова (tick_hints): когда проверяли и когда говорили про дождь
-    hints_at: Option<Instant>,
-    rain_told: Option<Instant>,
     /// фоновые опросы корзины и звуковых программ (см. Probe)
     /// бесплатные игры (Steam первым, потом Epic) и их фоновый опрос: раз в 3 часа, после ошибки — через 10 минут
     freebies: Vec<free::Game>,
@@ -1122,9 +1119,6 @@ impl App {
             match_last: None,
             cursor_seen: None,
             cursor_moved_at: None,
-            // первая проверка — через минуту после запуска: погода к тому времени обычно уже пришла
-            hints_at: Some(Instant::now()),
-            rain_told: None,
             mixer_probe: Probe::new(),
             page_grow: Default::default(),
             size_settled: false,
@@ -2148,13 +2142,13 @@ impl App {
         self.sound.set_listen(quiet::sound_capture(self.fs_now, spectrum));
         // эквалайзер — каждый кадр (опрос до 30 раз/с)
         self.pump_eq(ctx, now);
-        // «матч найден»: замигало окно знакомой игры (она свёрнута, а поиск нашёл матч)
+        // «матч найден»: замигало окно знакомой игры (только когда она свёрнута и не в первые 60 с после запуска)
         if let Some(h) = sys::take_flash() {
             let exe = sys::window_exe(h);
-            // то же окно в течение минуты — не новый матч: игры мигают долго (FLASHW_TIMERNOFG),
-            // и без этого бип повторялся бы каждые 20 секунд
             let repeat = self.match_last.is_some_and(|(w, t)| w == h && now.duration_since(t) < Duration::from_secs(60));
-            if game::is_matchmaking_game(&exe) && !repeat {
+            let is_fg = sys::window_is_foreground(h);
+            let age_secs = sys::window_process_age(h).map(|d| d.as_secs_f64());
+            if match_flash_valid(game::is_matchmaking_game(&exe), repeat, is_fg, age_secs) {
                 self.match_found = Some((game::game_title(&exe), h, now));
                 self.match_last = Some((h, now));
                 sys::beep();
@@ -2302,8 +2296,6 @@ impl App {
                 self.note = Some((format!("Пипетка: наведите курсор… {left}"), now + Duration::from_secs(1)));
             }
         }
-
-        self.tick_hints(now);
 
         let in_call = self.live.discord.load(Ordering::Relaxed);
         match (in_call, self.call_since) {
@@ -5023,32 +5015,6 @@ impl App {
             let text = if self.inbox[i].body.is_empty() { self.inbox[i].title.clone() } else { self.inbox[i].body.clone() };
             self.set_clipboard(&text);
             self.notify("Текст сообщения скопирован");
-        }
-    }
-
-    /// Подсказки острова сам по себе: утренняя сводка раз в день и «скоро дождь» (не чаще раза в 3 часа).
-    /// Молчат в «Не беспокоить», в игре (show_toast) и пока остров спрятан. Раз в минуту, не каждый кадр.
-    fn tick_hints(&mut self, now: Instant) {
-        if self.hints_at.is_some_and(|t| now.duration_since(t) < Duration::from_secs(60)) || self.hidden || self.fs_now || self.cfg.dnd || test_mode() {
-            return;
-        }
-        self.hints_at = Some(now);
-        let local = chrono::Local::now().naive_local();
-        use chrono::Timelike;
-        let city_hour = self.weather.as_ref().map_or(local.hour(), |w| (chrono::Utc::now().naive_utc() + chrono::Duration::seconds(w.utc_offset as i64)).hour());
-        // утро: с 6 до 12, один раз за день
-        let _today = local.date().format("%Y-%m-%d").to_string();
-        // ждём погоду (если город задан) до 11:00 — иначе в сводке не будет дождя; и не тратим сводку,
-        // когда карточку всё равно не покажут (игра в окне, висит карточка напоминания) — отложим на минуту
-        let busy = self.game_quiet || self.toast.as_ref().is_some_and(|t| t.glyph == "\u{E823}" && t.until > Instant::now());
-        // дождь: вероятность стала высокой — один раз, пока не пройдёт 3 часа
-        let rain = self.weather.as_ref().and_then(|w| rain_soon(&w.hours, city_hour)).filter(|(pct, _)| *pct >= 60);
-        if let Some((pct, snow)) = rain {
-            if !busy && self.rain_told.is_none_or(|t| now.duration_since(t) > Duration::from_secs(3 * 3600)) {
-                self.rain_told = Some(now);
-                let (title, text) = if snow { ("Скоро снег", format!("~{pct}% в ближайший час")) } else { ("Скоро дождь", format!("~{pct}% в ближайший час — возьмите зонт")) };
-                self.show_toast(if snow { "❄" } else { "☂" }, [0x8F, 0xCB, 0xFF], title, &text, 8, false);
-            }
         }
     }
 
@@ -9469,10 +9435,16 @@ fn elide(p: &egui::Painter, text: &str, font: FontId, max_w: f32) -> String {
 }
 
 const IDLE_SLIM_SECS: f32 = 15.0;
+const MATCH_MIN_PROC_AGE_SECS: f64 = 60.0;
 
 /// Может ли островок свернуться в тонкую полоску вверху экрана.
 fn idle_slim_eligible(no_slim: bool, mode_pill: bool, has_toast: bool, hidden: bool, busy_event: bool, idle_secs: f32) -> bool {
     !no_slim && mode_pill && !has_toast && !hidden && !busy_event && idle_secs >= IDLE_SLIM_SECS
+}
+
+/// Является ли мигание окна настоящим «матч найден», а не запуском/загрузкой игры.
+fn match_flash_valid(known_game: bool, repeat: bool, is_fg: bool, proc_age_secs: Option<f64>) -> bool {
+    known_game && !repeat && !is_fg && proc_age_secs.is_none_or(|s| s >= MATCH_MIN_PROC_AGE_SECS)
 }
 
 #[cfg(test)]
@@ -9487,6 +9459,16 @@ mod slim_tests {
         assert!(!idle_slim_eligible(false, true, true, false, false, 60.0));
         assert!(!idle_slim_eligible(false, true, false, true, false, 60.0));
         assert!(!idle_slim_eligible(false, true, false, false, true, 60.0));
+    }
+
+    #[test]
+    fn match_flash_skips_startup_and_foreground() {
+        assert!(!match_flash_valid(false, false, false, Some(300.0)));
+        assert!(!match_flash_valid(true, true, false, Some(300.0)));
+        assert!(!match_flash_valid(true, false, true, Some(300.0)));
+        assert!(!match_flash_valid(true, false, false, Some(12.0)));
+        assert!(match_flash_valid(true, false, false, Some(90.0)));
+        assert!(match_flash_valid(true, false, false, None));
     }
 }
 

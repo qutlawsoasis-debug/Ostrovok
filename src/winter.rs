@@ -352,6 +352,15 @@ struct WinSpan {
     top: f32,
     l: f32,
     r: f32,
+    alpha: f32,
+}
+
+/// Плавное появление снега после остановки окна (сразу гасится при движении, мягко ложится обратно через 180 мс).
+fn snow_alpha(stationary_secs: Option<f32>) -> f32 {
+    match stationary_secs {
+        None => 1.0,
+        Some(s) => smooth(0.18, 0.44, s),
+    }
 }
 
 /// Вычисляет видимые отрезки верхних границ окон по порядку Z (спереди назад).
@@ -402,6 +411,7 @@ fn visible_top_spans(windows: &[(u64, [i32; 4])], mon: [i32; 4], max_spans: usiz
                             top: (wt - mon[1]) as f32,
                             l: (sl - mon[0]) as f32,
                             r: (sr - mon[0]) as f32,
+                            alpha: 1.0,
                         });
                     }
                 }
@@ -415,7 +425,7 @@ fn visible_top_spans(windows: &[(u64, [i32; 4])], mon: [i32; 4], max_spans: usiz
     out
 }
 
-fn collect_window_spans(mon: [i32; 4], own_pid: u32) -> Vec<WinSpan> {
+fn collect_windows_raw(own_pid: u32) -> Vec<(u64, [i32; 4])> {
     let mut wins: Vec<(u64, [i32; 4])> = Vec::with_capacity(24);
     unsafe {
         let mut h = GetTopWindow(None).unwrap_or_default();
@@ -464,7 +474,55 @@ fn collect_window_spans(mon: [i32; 4], own_pid: u32) -> Vec<WinSpan> {
             wins.push((cur.0 as usize as u64, [rc.left, rc.top, rc.right, rc.bottom]));
         }
     }
-    visible_top_spans(&wins, mon, 20)
+    wins
+}
+
+fn collect_window_spans(
+    mon: [i32; 4],
+    own_pid: u32,
+    motion: &mut std::collections::HashMap<u64, ([i32; 4], Option<Instant>)>,
+    seeded: &mut bool,
+    now: Instant,
+) -> (Vec<WinSpan>, bool) {
+    let wins = collect_windows_raw(own_pid);
+    let mut alive = std::collections::HashSet::with_capacity(wins.len());
+    let mut any_moving = false;
+    for &(id, rect) in &wins {
+        alive.insert(id);
+        match motion.get_mut(&id) {
+            Some((prev, moved_at)) => {
+                if *prev != rect {
+                    *prev = rect;
+                    *moved_at = Some(now);
+                    any_moving = true;
+                } else if let Some(t) = *moved_at {
+                    let s = now.duration_since(t).as_secs_f32();
+                    if s < 0.50 {
+                        any_moving = true;
+                    } else {
+                        *moved_at = None;
+                    }
+                }
+            }
+            None => {
+                // при первом скане показываем снег сразу; на свежеоткрытом окне — плавно оседает
+                let moved_at = if *seeded { Some(now) } else { None };
+                if moved_at.is_some() {
+                    any_moving = true;
+                }
+                motion.insert(id, (rect, moved_at));
+            }
+        }
+    }
+    motion.retain(|id, _| alive.contains(id));
+    *seeded = true;
+    let mut spans = visible_top_spans(&wins, mon, 20);
+    spans.retain_mut(|sp| {
+        let stationary = motion.get(&sp.id).and_then(|(_, m)| m.map(|t| now.duration_since(t).as_secs_f32()));
+        sp.alpha = snow_alpha(stationary);
+        sp.alpha > 0.01
+    });
+    (spans, any_moving)
 }
 
 impl Scene {
@@ -558,6 +616,10 @@ impl Scene {
         let max_up = 9.5 * s;
         let max_dn = 6.5 * s;
         for sp in spans {
+            if sp.alpha <= 0.01 {
+                continue;
+            }
+            let fade_a = sp.alpha.clamp(0.0, 1.0);
             let Some(b) = cv.clip(sp.l - 1.0, sp.top - max_up, sp.r + 1.0, sp.top + max_dn) else { continue };
             cv.mark(b);
             let h0 = (sp.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as f32 / u32::MAX as f32;
@@ -602,7 +664,7 @@ impl Scene {
                     // мягкая контактная тень под снегом — читается даже на белых заголовках
                     if fy >= sp.top + dn * 0.55 && fy <= sp.top + dn + 1.7 * s {
                         let st = 1.0 - ((fy - (sp.top + dn * 0.55)) / (dn * 0.45 + 1.7 * s)).clamp(0.0, 1.0);
-                        Canvas::over(&mut px[y as usize * cw + x as usize], [0.08, 0.12, 0.20], 0.28 * st * end_taper);
+                        Canvas::over(&mut px[y as usize * cw + x as usize], [0.08, 0.12, 0.20], 0.28 * st * end_taper * fade_a);
                     }
                     let d_top = fy - y_top;
                     let d_bot = y_bot - fy;
@@ -617,12 +679,12 @@ impl Scene {
                             let sh = t * t;
                             [0.99 - 0.14 * sh, 0.995 - 0.09 * sh, 1.0 - 0.02 * sh]
                         };
-                        let alpha = if is_ice { 0.58 * cov } else { (0.86 + 0.10 * (1.0 - t)) * cov };
+                        let alpha = if is_ice { 0.58 * cov } else { (0.86 + 0.10 * (1.0 - t)) * cov } * fade_a;
                         Canvas::over(&mut px[y as usize * cw + x as usize], col, alpha);
                         // яркий микро-блик по самому верху сугроба
                         if !is_ice && d_top >= -0.3 && d_top <= 1.2 * s {
                             let crest = 1.0 - (d_top / (1.2 * s)).clamp(0.0, 1.0);
-                            Canvas::over(&mut px[y as usize * cw + x as usize], [1.0, 1.0, 1.0], (0.35 + 0.55 * spark) * crest * cov);
+                            Canvas::over(&mut px[y as usize * cw + x as usize], [1.0, 1.0, 1.0], (0.35 + 0.55 * spark) * crest * cov * fade_a);
                         }
                     }
                 }
@@ -786,6 +848,8 @@ fn run() {
     let mut create_failed = false;
     let mut game_at = Instant::now() - Duration::from_secs(1);
     let mut game_any = false;
+    let mut motion: std::collections::HashMap<u64, ([i32; 4], Option<Instant>)> = std::collections::HashMap::new();
+    let mut seeded = false;
     loop {
         unsafe {
             let mut msg = MSG::default();
@@ -836,9 +900,34 @@ fn run() {
         last = Instant::now();
         sc.step(dt, snowing);
         let own_pid = std::process::id();
-        let spans = if want.win_snow { collect_window_spans(mon, own_pid) } else { Vec::new() };
+        let (spans, any_moving) = if want.win_snow {
+            collect_window_spans(mon, own_pid, &mut motion, &mut seeded, Instant::now())
+        } else {
+            motion.clear();
+            seeded = false;
+            (Vec::new(), false)
+        };
         let full = sc.needs_full(snowing);
         if !full && !want.garland && spans.is_empty() {
+            if any_moving {
+                // окно тащат прямо сейчас — быстро стираем старый кадр и ждём остановки
+                if let Some(cv) = canvas.as_mut() {
+                    cv.clear_dirty();
+                    if let Some(win) = hwnd {
+                        unsafe {
+                            let screen = GetDC(None);
+                            let pt = POINT { x: mon[0], y: mon[1] + cv.oy };
+                            let size = SIZE { cx: cv.w, cy: cv.h };
+                            let src = POINT { x: 0, y: 0 };
+                            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+                            let _ = UpdateLayeredWindow(win, screen, Some(&pt), Some(&size), cv.dc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
+                            ReleaseDC(None, screen);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(16));
+                continue;
+            }
             drop_window(&mut hwnd, &mut canvas);
             shown = false;
             std::thread::sleep(Duration::from_millis(220));
@@ -898,7 +987,15 @@ fn run() {
                 shown = true;
             }
         }
-        let frame = if full { Duration::from_millis(50) } else if !spans.is_empty() { Duration::from_millis(65) } else { Duration::from_millis(80) };
+        let frame = if any_moving {
+            Duration::from_millis(16)
+        } else if full {
+            Duration::from_millis(50)
+        } else if !spans.is_empty() {
+            Duration::from_millis(65)
+        } else {
+            Duration::from_millis(80)
+        };
         std::thread::sleep(frame.saturating_sub(last.elapsed()));
     }
 }
@@ -972,6 +1069,16 @@ mod tests {
         assert_eq!(spans.len(), 2);
         assert_eq!((spans[0].id, spans[0].l as i32, spans[0].r as i32), (2, 500, 992));
         assert_eq!((spans[1].id, spans[1].l as i32, spans[1].r as i32), (3, 1000, 1292));
+    }
+
+    #[test]
+    fn snow_alpha_hides_while_moving() {
+        assert_eq!(snow_alpha(None), 1.0);
+        assert_eq!(snow_alpha(Some(0.0)), 0.0);
+        assert_eq!(snow_alpha(Some(0.15)), 0.0);
+        let mid = snow_alpha(Some(0.31));
+        assert!(mid > 0.0 && mid < 1.0);
+        assert_eq!(snow_alpha(Some(0.5)), 1.0);
     }
 }
 
