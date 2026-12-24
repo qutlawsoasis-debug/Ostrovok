@@ -3903,13 +3903,22 @@ impl App {
             let x0 = r.left() + 38.0;
             let clip = p.with_clip_rect(Rect::from_min_max(pos2(r.left() + 30.0, r.top()), pos2(text_right, r.bottom())));
             let title = fit_text(&p, &row.title, semi(12.5), text_right - x0);
+            let mut clipped = title != row.title;
             let t = clip.text(pos2(x0, r.top() + 12.5), Align2::LEFT_CENTER, title, semi(12.5), fg());
             if t.right() + 8.0 < text_right - 20.0 {
-                clip.text(pos2(t.right() + 8.0, r.top() + 13.0), Align2::LEFT_CENTER, fit_text(&p, &row.detail, FontId::proportional(11.0), text_right - t.right() - 8.0), FontId::proportional(11.0), dim());
+                let d_fit = fit_text(&p, &row.detail, FontId::proportional(11.0), text_right - t.right() - 8.0);
+                clipped |= d_fit != row.detail;
+                clip.text(pos2(t.right() + 8.0, r.top() + 13.0), Align2::LEFT_CENTER, d_fit, FontId::proportional(11.0), dim());
+            } else {
+                clipped = true;
             }
-            clip.text(pos2(x0, r.top() + 27.5), Align2::LEFT_CENTER, fit_text(&p, row.hint, FontId::proportional(10.5), text_right - x0), FontId::proportional(10.5), dim());
-            // полный текст — в подсказке над строкой
-            ui.interact(Rect::from_min_max(r.min, pos2(text_right, r.bottom())), id.with(("game-row", k)), Sense::hover()).on_hover_text(format!("{} — {}\n{}", row.title, row.detail, row.hint));
+            let h_fit = fit_text(&p, row.hint, FontId::proportional(10.5), text_right - x0);
+            clipped |= h_fit != row.hint;
+            clip.text(pos2(x0, r.top() + 27.5), Align2::LEFT_CENTER, h_fit, FontId::proportional(10.5), dim());
+            // полный текст показываем в подсказке только если строка реально обрезалась
+            if clipped {
+                ui.interact(Rect::from_min_max(r.min, pos2(text_right, r.bottom())), id.with(("game-row", k)), Sense::hover()).on_hover_text(format!("{} — {}\n{}", row.title, row.detail, row.hint));
+            }
             if let Some(o) = &row.open {
                 let b = Rect::from_min_size(pos2(r.right() - 8.0 - 104.0, r.center().y - 12.0), vec2(104.0, 24.0));
                 let resp = ui.interact(b, id.with(("game-open", k)), Sense::click()).on_hover_text(game::open_tip(o)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -9733,7 +9742,12 @@ fn setup_fonts(ctx: &egui::Context) {
 fn setup_style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = Color32::TRANSPARENT;
-    v.window_fill = Color32::TRANSPARENT;
+    // Непрозрачный тёмный фон для всплывающих подсказок и меню — иначе текст подсказки накладывается на карточки под ним
+    v.window_fill = rgba(16, 17, 22, 246);
+    v.window_stroke = Stroke::new(1.0_f32, rgba(255, 255, 255, 30));
+    v.window_rounding = Rounding::same(10.0);
+    v.window_shadow = egui::epaint::Shadow::NONE;
+    v.popup_shadow = egui::epaint::Shadow::NONE;
     v.override_text_color = Some(fg());
     v.extreme_bg_color = tint(14);
     v.selection.bg_fill = tint(46);

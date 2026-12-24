@@ -828,15 +828,9 @@ pub fn detect(procs: &[Proc], f: &Flags) -> Vec<Culprit> {
         out.push(Culprit { kind: Kind::OneDrive, title: "OneDrive синхронизирует".into(), detail: fmt_rate(rate), open: find("onedrive.exe").and_then(|p| p.path.clone()).map(Open::Exe), sure: true });
     }
 
-    if f.clips_module && any_of(DISCORD).next().is_some() {
-        let path = any_of(DISCORD).find_map(|p| p.path.clone());
-        out.push(Culprit { kind: Kind::DiscordClips, title: "Discord: запись клипов".into(), detail: "модуль клипов установлен — проверьте, выключена ли запись".into(), open: path.map(Open::Exe), sure: false });
-    }
-
-    if any_of(NVIDIA).next().is_some() {
-        let app = any_of(NVIDIA_APPS).find_map(|p| p.path.clone());
-        out.push(Culprit { kind: Kind::NvidiaReplay, title: "NVIDIA: оверлей и мгновенный повтор".into(), detail: "оверлей запущен — проверьте, выключен ли повтор".into(), open: app.map(Open::Exe), sure: false });
-    }
+    // DiscordClips и NvidiaReplay не показываем: надёжно проверить, включена ли запись, нельзя
+    // (модуль discord_clips стоит на диске и при выключенных клипах, а кнопка «Открыть» просто открывает чат Discord).
+    let _ = f.clips_module;
 
     if f.xbox_bg {
         out.push(Culprit { kind: Kind::XboxDvr, title: "Xbox Game Bar пишет игру в фоне".into(), detail: "запись последних минут включена".into(), open: Some(Open::Uri("ms-settings:gaming-gamedvr")), sure: true });
@@ -1326,8 +1320,6 @@ fn lower_priority() {
 struct Scanner {
     /// прошлый счётчик ввода-вывода: pid → (имя, байты, когда)
     prev_io: HashMap<u32, (String, u64, Instant)>,
-    /// установлен ли модуль клипов Discord и когда проверяли (папки читаем не чаще раза в 10 мин)
-    clips: Option<(bool, Instant)>,
 }
 
 impl Scanner {
@@ -1356,16 +1348,7 @@ impl Scanner {
         }
         self.prev_io.retain(|pid, _| procs.iter().any(|p| p.pid == *pid));
         let running = |list: &[&str]| procs.iter().any(|p| list.contains(&p.exe.as_str()));
-        let clips_module = running(DISCORD)
-            && match self.clips {
-                Some((v, at)) if now.saturating_duration_since(at) < Duration::from_secs(600) => v,
-                _ => {
-                    let v = clips_module_installed();
-                    self.clips = Some((v, now));
-                    v
-                }
-            };
-        let flags = Flags { wu_service: service_running(), steam_updating: running(&["steam.exe"]) && steam_updating(), clips_module, xbox_bg: xbox_bg_record() };
+        let flags = Flags { wu_service: service_running(), steam_updating: running(&["steam.exe"]) && steam_updating(), clips_module: false, xbox_bg: xbox_bg_record() };
         detect(&procs, &flags)
     }
 }
@@ -2149,23 +2132,10 @@ mod tests {
     }
 
     #[test]
-    fn discord_clips_needs_module_and_process() {
+    fn discord_clips_and_nvidia_overlay_do_not_nag() {
         let module = Flags { clips_module: true, ..Default::default() };
-        assert!(detect(&[], &module).is_empty());
-        assert!(detect(&[pp("discord.exe", r"C:\D\Discord.exe")], &Flags::default()).is_empty());
-        let c = detect(&[pp("discord.exe", r"C:\D\Discord.exe")], &module);
-        assert_eq!(kinds(&c), vec![Kind::DiscordClips]);
-        assert_eq!(c[0].open, Some(Open::Exe(r"C:\D\Discord.exe".into())));
-    }
-
-    #[test]
-    fn nvidia_overlay_detected() {
-        let c = detect(&[p("nvidia overlay.exe")], &Flags::default());
-        assert_eq!(kinds(&c), vec![Kind::NvidiaReplay]);
-        assert_eq!(c[0].open, None);
-        let c = detect(&[p("nvidia overlay.exe"), pp("nvidia app.exe", r"C:\N\NVIDIA App.exe")], &Flags::default());
-        assert_eq!(c[0].open, Some(Open::Exe(r"C:\N\NVIDIA App.exe".into())));
-        assert!(detect(&[pp("nvidia app.exe", r"C:\N\NVIDIA App.exe")], &Flags::default()).is_empty(), "само приложение без оверлея — не помеха");
+        assert!(detect(&[pp("discord.exe", r"C:\D\Discord.exe")], &module).is_empty());
+        assert!(detect(&[p("nvidia overlay.exe"), pp("nvidia app.exe", r"C:\N\NVIDIA App.exe")], &Flags::default()).is_empty());
     }
 
     #[test]
@@ -2204,7 +2174,7 @@ mod tests {
         let all = Flags { wu_service: true, steam_updating: true, clips_module: true, xbox_bg: true };
         let c = detect(&procs, &all);
         use Kind::*;
-        assert_eq!(kinds(&c), vec![Updates, Torrent, Steam, Launcher, OneDrive, DiscordClips, NvidiaReplay, XboxDvr, Build]);
+        assert_eq!(kinds(&c), vec![Updates, Torrent, Steam, Launcher, OneDrive, XboxDvr, Build]);
     }
 
     #[test]
