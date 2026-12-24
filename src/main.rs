@@ -1438,8 +1438,8 @@ impl App {
 
     /// Плашка после игры; щелчок по ней открывает «Игру».
     fn show_game_summary(&mut self, s: &game::Summary) {
-        // итог помним 10 минут: короткая строка в пилюле и карточка в «Сейчас» (game_pill_text)
-        self.last_game = Some((game_pill_text(&s.title, s.secs, s.inet.map(|i| i.median)), game::level_rgb(s.level), Instant::now()));
+        // итог помним 10 минут: при плохой сети показываем реальные потери/пик, а не только медиану
+        self.last_game = Some((game_pill_text(&s.title, s.secs, game::pill_net_note(s).as_deref()), game::level_rgb(s.level), Instant::now()));
         if self.game_quiet {
             return;
         }
@@ -7874,15 +7874,14 @@ const GAME_RECAP: Duration = Duration::from_secs(10 * 60);
 /// В пилюле итог висит короче — 3 минуты: дальше он только мешает.
 const GAME_RECAP_PILL: Duration = Duration::from_secs(3 * 60);
 
-/// Короткий итог игры для пилюли: «CS2 · 2 ч 14 м · 28 мс» (без пинга — без хвоста).
-fn game_pill_text(title: &str, secs: u64, ping: Option<u32>) -> String {
+/// Короткий итог игры для пилюли: «CS2 окончена · 9 мин · потери 8% · до 890» (без сети — без хвоста).
+fn game_pill_text(title: &str, secs: u64, net_note: Option<&str>) -> String {
     let (h, m) = (secs / 3600, secs % 3600 / 60);
     let dur = if h > 0 { format!("{h} ч {m} мин") } else { format!("{} мин", m.max(1)) };
     let name = short_label(if title.trim().is_empty() { "Игра" } else { title.trim() }, 14);
-    // с подписями: «CS2 · 22 м · 13 мс» без слов было непонятно, что это итог игры и пинг
-    match ping {
-        Some(p) => format!("{name} окончена · {dur} · пинг {p}"),
-        None => format!("{name} окончена · {dur}"),
+    match net_note {
+        Some(note) if !note.is_empty() => format!("{name} окончена · {dur} · {note}"),
+        _ => format!("{name} окончена · {dur}"),
     }
 }
 
@@ -7891,9 +7890,10 @@ mod game_pill_tests {
     #[test]
     fn short_recap() {
         use super::game_pill_text as g;
-        assert_eq!(g("CS2", 2 * 3600 + 14 * 60 + 5, Some(28)), "CS2 окончена · 2 ч 14 мин · пинг 28");
+        assert_eq!(g("CS2", 2 * 3600 + 14 * 60 + 5, Some("пинг 28")), "CS2 окончена · 2 ч 14 мин · пинг 28");
+        assert_eq!(g("CS2", 540, Some("потери 8% · до 890")), "CS2 окончена · 9 мин · потери 8% · до 890");
         assert_eq!(g("Counter-Strike 2", 40 * 60, None), "Counter-Strike… окончена · 40 мин");
-        assert_eq!(g("", 10, Some(5)), "Игра окончена · 1 мин · пинг 5");
+        assert_eq!(g("", 10, Some("пинг 5")), "Игра окончена · 1 мин · пинг 5");
     }
 }
 

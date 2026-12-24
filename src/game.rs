@@ -1015,6 +1015,33 @@ pub fn summary_toast(s: &Summary) -> (String, String) {
     (headline(s, &i), text)
 }
 
+/// Короткий показатель сети для пилюли после игры: при проблемах показывает реальную причину
+/// (потери или пик скачков), а не только медиану.
+pub fn pill_net_note(s: &Summary) -> Option<String> {
+    let i = s.inet?;
+    if i.ok() == 0 {
+        return Some("нет сети".into());
+    }
+    let level = s.level.unwrap_or(Level::Green);
+    let (lp, lj, ll) = (ping_level(&i, &INET), jitter_level(&i, &INET), loss_level(&i, &INET));
+    let peak = s.worst.unwrap_or(i.max);
+    if level != Level::Green {
+        if ll == Level::Red || (i.lost > 0 && ll >= lp && ll >= lj) {
+            if s.spikes > 0 && peak >= i.median.saturating_add(SPIKE_MIN_MS) {
+                return Some(format!("потери {} · до {peak}", fmt_pct(i.loss_pct())));
+            }
+            return Some(format!("потери {}", fmt_pct(i.loss_pct())));
+        }
+        if s.spikes > 0 && peak > i.median {
+            return Some(format!("пинг {} · до {peak}", i.median));
+        }
+        if lj >= lp && lj != Level::Green {
+            return Some(format!("пинг {} · джит. {:.0}", i.median, i.jitter));
+        }
+    }
+    Some(format!("пинг {}", i.median))
+}
+
 /// Строка итога для страницы.
 pub fn summary_line(s: &Summary) -> String {
     let (Some(level), Some(i)) = (s.level, s.inet) else { return "пинг не измерен".into() };
@@ -2394,6 +2421,19 @@ mod tests {
         assert_eq!(summary_line(&none), "пинг не измерен");
         let dead = sum(Some(Stats { sent: 10, lost: 10, ..Default::default() }), Place::Unknown, 0, None, None, 600);
         assert_eq!(t(&dead).1, "пинг не измерен — интернет не отвечал");
+    }
+
+    #[test]
+    fn pill_net_note_exposes_loss_and_spikes() {
+        let mut s = sum(Some(Stats { sent: 100, lost: 8, avg: 40.0, min: 8, max: 890, median: 9, jitter: 35.0 }), Place::Beyond, 3, Some(890), None, 540);
+        s.level = Some(Level::Red);
+        assert_eq!(pill_net_note(&s).as_deref(), Some("потери 8% · до 890"));
+        let mut sp = sum(Some(Stats { sent: 100, lost: 0, avg: 30.0, min: 8, max: 850, median: 9, jitter: 18.0 }), Place::Beyond, 2, Some(850), None, 540);
+        sp.level = Some(Level::Red);
+        assert_eq!(pill_net_note(&sp).as_deref(), Some("пинг 9 · до 850"));
+        let mut ok = sum(Some(Stats { sent: 100, lost: 0, avg: 10.0, min: 8, max: 14, median: 9, jitter: 1.5 }), Place::Fine, 0, None, None, 540);
+        ok.level = Some(Level::Green);
+        assert_eq!(pill_net_note(&ok).as_deref(), Some("пинг 9"));
     }
 
     #[test]
