@@ -6805,7 +6805,8 @@ impl eframe::App for App {
                                 (true, true) => 0.48 - 0.34 * t,
                                 // открытая панель: сохраняем читаемость на размытом фоне, но пропускаем живой цвет обоев
                                 (true, false) => (0.74 - 0.30 * t).clamp(0.40, 0.72),
-                                (false, true) => 0.96 - 0.38 * t,
+                                // без снимка фона на светлых обоях пилюля серела — держим плотный тёмный корпус
+                                (false, true) => if theme().flat { 0.94 } else { 0.96 - 0.14 * t },
                                 // без снимка фона размытия нет, поэтому плотный обсидиановый корпус без чужого текста
                                 (false, false) => 0.965,
                             }
@@ -6924,9 +6925,9 @@ impl eframe::App for App {
                             p.rect_filled(rect, Rounding::same(hr), rgba(20, 21, 26, 175));
                             p.rect_stroke(rect, Rounding::same(hr), Stroke::new(1.0_f32, rgba(255, 255, 255, 42)));
                             let dot = if !self.in_use.1.is_empty() {
-                                Some(Color32::from_rgb(0xFF, 0x8A, 0x65))
+                                Some(Color32::from_rgb(0x30, 0xD1, 0x58))
                             } else if !self.in_use.0.is_empty() {
-                                Some(Color32::from_rgb(0x6E, 0xD8, 0x8E))
+                                Some(Color32::from_rgb(0xFF, 0x9F, 0x0A))
                             } else if self.inbox_unread > 0 {
                                 Some(accent())
                             } else if playing_now {
@@ -7932,7 +7933,7 @@ const GAME_RECAP: Duration = Duration::from_secs(10 * 60);
 /// В пилюле итог висит короче — 3 минуты: дальше он только мешает.
 const GAME_RECAP_PILL: Duration = Duration::from_secs(3 * 60);
 
-/// Короткий итог игры для пилюли: «CS2 окончена · 9 мин · потери 8% · до 890» (без сети — без хвоста).
+/// Короткий итог игры для пилюли: «CS2 окончена · 9 мин · потери 8% · до 890 мс» (без сети — без хвоста).
 fn game_pill_text(title: &str, secs: u64, net_note: Option<&str>) -> String {
     let (h, m) = (secs / 3600, secs % 3600 / 60);
     let dur = if h > 0 { format!("{h} ч {m} мин") } else { format!("{} мин", m.max(1)) };
@@ -7948,8 +7949,8 @@ mod game_pill_tests {
     #[test]
     fn short_recap() {
         use super::game_pill_text as g;
-        assert_eq!(g("CS2", 2 * 3600 + 14 * 60 + 5, Some("пинг 28")), "CS2 окончена · 2 ч 14 мин · пинг 28");
-        assert_eq!(g("CS2", 540, Some("потери 8% · до 890")), "CS2 окончена · 9 мин · потери 8% · до 890");
+        assert_eq!(g("CS2", 2 * 3600 + 14 * 60 + 5, Some("пинг 28 мс")), "CS2 окончена · 2 ч 14 мин · пинг 28 мс");
+        assert_eq!(g("CS2", 540, Some("потери 8% · до 890 мс")), "CS2 окончена · 9 мин · потери 8% · до 890 мс");
         assert_eq!(g("Counter-Strike 2", 40 * 60, None), "Counter-Strike… окончена · 40 мин");
         assert_eq!(g("", 10, Some("пинг 5")), "Игра окончена · 1 мин · пинг 5");
     }

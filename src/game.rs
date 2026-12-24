@@ -1022,18 +1022,18 @@ pub fn pill_net_note(s: &Summary) -> Option<String> {
     if level != Level::Green {
         if ll == Level::Red || (i.lost > 0 && ll >= lp && ll >= lj) {
             if s.spikes > 0 && peak >= i.median.saturating_add(SPIKE_MIN_MS) {
-                return Some(format!("потери {} · до {peak}", fmt_pct(i.loss_pct())));
+                return Some(format!("потери {} · до {peak} мс", fmt_pct(i.loss_pct())));
             }
             return Some(format!("потери {}", fmt_pct(i.loss_pct())));
         }
         if s.spikes > 0 && peak > i.median {
-            return Some(format!("пинг {} · до {peak}", i.median));
+            return Some(format!("пинг {} · до {peak} мс", i.median));
         }
         if lj >= lp && lj != Level::Green {
-            return Some(format!("пинг {} · джит. {:.0}", i.median, i.jitter));
+            return Some(format!("пинг {} · джит. {:.0} мс", i.median, i.jitter));
         }
     }
-    Some(format!("пинг {}", i.median))
+    Some(format!("пинг {} мс", i.median))
 }
 
 /// Строка итога для страницы.
@@ -2397,13 +2397,13 @@ mod tests {
     fn pill_net_note_exposes_loss_and_spikes() {
         let mut s = sum(Some(Stats { sent: 100, lost: 8, avg: 40.0, min: 8, max: 890, median: 9, jitter: 35.0 }), Place::Beyond, 3, Some(890), None, 540);
         s.level = Some(Level::Red);
-        assert_eq!(pill_net_note(&s).as_deref(), Some("потери 8% · до 890"));
+        assert_eq!(pill_net_note(&s).as_deref(), Some("потери 8% · до 890 мс"));
         let mut sp = sum(Some(Stats { sent: 100, lost: 0, avg: 30.0, min: 8, max: 850, median: 9, jitter: 18.0 }), Place::Beyond, 2, Some(850), None, 540);
         sp.level = Some(Level::Red);
-        assert_eq!(pill_net_note(&sp).as_deref(), Some("пинг 9 · до 850"));
+        assert_eq!(pill_net_note(&sp).as_deref(), Some("пинг 9 · до 850 мс"));
         let mut ok = sum(Some(Stats { sent: 100, lost: 0, avg: 10.0, min: 8, max: 14, median: 9, jitter: 1.5 }), Place::Fine, 0, None, None, 540);
         ok.level = Some(Level::Green);
-        assert_eq!(pill_net_note(&ok).as_deref(), Some("пинг 9"));
+        assert_eq!(pill_net_note(&ok).as_deref(), Some("пинг 9 мс"));
     }
 
     #[test]
