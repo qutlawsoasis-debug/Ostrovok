@@ -2426,31 +2426,127 @@ pub fn clear_click_through(hwnd: isize) {
         let ex = old & !(WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0);
         if ex != old {
             SetWindowLongW(h, GWL_EXSTYLE, ex as i32);
+            let _ = SetWindowPos(h, HWND::default(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
     }
 }
 
-/// Обрезает окно по форме острова: скруглённые прямоугольники [лево, верх, право, низ, радиус] в пикселях
-/// окна. Вне формы окно не рисуется (чёрному фону негде появиться) и не ловит мышь — она уходит окнам
-/// под ним, как при «пропускании мыши». Пустой список — снять обрезку.
-pub fn set_window_shape(hwnd: isize, parts: &[[i32; 5]]) {
+/// Часть формы окна в режиме совместимости (пиксели окна): [лево, верх, право, низ, радиус, ушко].
+/// Когда `ear > 0`, строится точный силуэт чёлки MacBook: ровный верхний край, скруглённый низ
+/// и вогнутые верхние «ушки» слева/справа.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ShapePart {
+    pub l: i32,
+    pub t: i32,
+    pub r: i32,
+    pub b: i32,
+    pub rad: i32,
+    pub ear: i32,
+}
+
+fn build_part_rgn(p: &ShapePart) -> HRGN {
+    unsafe {
+        let h = (p.b - p.t).max(0);
+        let rad = p.rad.clamp(0, h);
+        if p.ear <= 0 {
+            return CreateRoundRectRgn(p.l, p.t, p.r + 1, p.b + 1, rad * 2, rad * 2);
+        }
+        // Тело чёлки: плоский верх (расширяем скруглённый прямоугольник вверх, потом режем по t)
+        let body = CreateRoundRectRgn(p.l, p.t - rad, p.r + 1, p.b + 1, rad * 2, rad * 2);
+        let clip = CreateRectRgn(p.l, p.t, p.r + 1, p.b + 1);
+        if !body.is_invalid() && !clip.is_invalid() {
+            CombineRgn(body, body, clip, RGN_AND);
+        }
+        if !clip.is_invalid() {
+            let _ = DeleteObject(clip);
+        }
+        if body.is_invalid() {
+            return body;
+        }
+        // Вогнутые верхние «ушки»: квадрат (ear × ear) минус четверть круга радиуса ear
+        let e = p.ear.min(h.max(1));
+        let add_ear = |x0: i32, x1: i32, cx: i32, cy: i32| {
+            let sq = CreateRectRgn(x0, p.t, x1, p.t + e);
+            let cut = CreateEllipticRgn(cx - e, cy - e, cx + e + 1, cy + e + 1);
+            if !sq.is_invalid() && !cut.is_invalid() {
+                CombineRgn(sq, sq, cut, RGN_DIFF);
+                CombineRgn(body, body, sq, RGN_OR);
+            }
+            if !cut.is_invalid() {
+                let _ = DeleteObject(cut);
+            }
+            if !sq.is_invalid() {
+                let _ = DeleteObject(sq);
+            }
+        };
+        add_ear(p.l - e, p.l + 1, p.l - e, p.t + e);
+        add_ear(p.r, p.r + e + 1, p.r + e, p.t + e);
+        body
+    }
+}
+
+/// Обрезает окно по форме острова (пиксели окна). Вне формы окно не рисуется (чёрному фону негде
+/// появиться) и не ловит мышь — она уходит окнам под ним. Пустой список — снять обрезку.
+pub fn set_window_shape(hwnd: isize, parts: &[ShapePart]) {
     unsafe {
         let h = HWND(hwnd as *mut core::ffi::c_void);
         if parts.is_empty() {
             SetWindowRgn(h, HRGN::default(), true);
             return;
         }
-        let mk = |p: &[i32; 5]| CreateRoundRectRgn(p[0], p[1], p[2] + 1, p[3] + 1, p[4] * 2, p[4] * 2);
-        let all = mk(&parts[0]);
+        let all = build_part_rgn(&parts[0]);
+        if all.is_invalid() {
+            return;
+        }
         for p in &parts[1..] {
-            let r = mk(p);
-            CombineRgn(all, all, r, RGN_OR);
-            let _ = DeleteObject(r);
+            let r = build_part_rgn(p);
+            if !r.is_invalid() {
+                CombineRgn(all, all, r, RGN_OR);
+                let _ = DeleteObject(r);
+            }
         }
         // после SetWindowRgn регион принадлежит системе — удалять его нельзя (только если не принят).
         // Без перерисовки: egui и так рисует следующий кадр, лишняя перерисовка давала мигание края
         if SetWindowRgn(h, all, false) == 0 {
             let _ = DeleteObject(all);
+        }
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn notch_region_keeps_flat_top_ears_and_rounds_bottom() {
+        let p = ShapePart { l: 40, t: 0, r: 220, b: 36, rad: 18, ear: 12 };
+        unsafe {
+            let rgn = build_part_rgn(&p);
+            assert!(!rgn.is_invalid());
+            // Ровные верхние углы тела остаются внутри (не скруглены, как у обычного RoundRect)
+            assert!(PtInRegion(rgn, 40, 0).as_bool());
+            assert!(PtInRegion(rgn, 220, 0).as_bool());
+            // Вогнутые «ушки»: верх у самого края экрана внутри, нижний внешний угол вырезан
+            assert!(PtInRegion(rgn, 31, 0).as_bool(), "левое ушко сверху");
+            assert!(!PtInRegion(rgn, 29, 10).as_bool(), "вырез левого ушка");
+            assert!(PtInRegion(rgn, 229, 0).as_bool(), "правое ушко сверху");
+            assert!(!PtInRegion(rgn, 231, 10).as_bool(), "вырез правого ушка");
+            // Нижние углы скруглены
+            assert!(!PtInRegion(rgn, 40, 36).as_bool());
+            assert!(!PtInRegion(rgn, 220, 36).as_bool());
+            assert!(PtInRegion(rgn, 130, 35).as_bool());
+            let _ = DeleteObject(rgn);
+        }
+        // Плавающий режим (ear = 0): скруглены все 4 угла
+        let f = ShapePart { l: 40, t: 10, r: 220, b: 46, rad: 18, ear: 0 };
+        unsafe {
+            let rgn = build_part_rgn(&f);
+            assert!(!rgn.is_invalid());
+            assert!(!PtInRegion(rgn, 40, 10).as_bool());
+            assert!(!PtInRegion(rgn, 220, 10).as_bool());
+            assert!(!PtInRegion(rgn, 40, 46).as_bool());
+            assert!(PtInRegion(rgn, 130, 28).as_bool());
+            let _ = DeleteObject(rgn);
         }
     }
 }

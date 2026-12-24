@@ -651,7 +651,7 @@ struct App {
     gpu: String,
     compat_win: bool,
     /// последняя форма окна в режиме совместимости — регион меняем только когда она изменилась
-    shape_last: Vec<[i32; 5]>,
+    shape_last: Vec<sys::ShapePart>,
     /// сколько ждать следующий кадр, если ввода не было (см. начало update)
     pace: Duration,
     // капли, отпочковавшиеся от пилюли: таймер и звонок
@@ -6632,36 +6632,59 @@ impl eframe::App for App {
         let layout = layout_v.translate(-origin.to_vec2());
         self.pill_rect = rect;
         self.bubbles = bubbles_v.into_iter().map(|(r, sv, kind, text)| (r.translate(-origin.to_vec2()), sv, kind, text)).collect();
-        // режим совместимости: окно обрезано по корпусу острова и каплям (в пикселях окна).
-        // Пока идёт анимация, форма только растёт (новые части добавляются к старым) — регион не
-        // меняется каждый кадр; точная форма ставится после WIN_SHRINK_AFTER покоя, как размер окна.
+        let ear = notch_ear(docked_top, slim, self.mode == Mode::Pill, rect.height());
+        let snap_guide = self.drag_snap.filter(|_| self.drag.is_some_and(|d| d.2));
+        // режим совместимости: окно обрезано по корпусу острова, вогнутым «ушкам» чёлки, каплям и
+        // подсказкам магнита (в пикселях окна). Пока идёт смена формы (shape_busy — НЕ фоновая музыка),
+        // регион только растёт; точная форма ставится после WIN_SHRINK_AFTER покоя.
         if self.compat_win && !invisible {
             if let Some(hwnd) = hwnd {
                 let px = |v: f32| (v * ppp).round() as i32;
                 let radius = if self.mode == Mode::Pill { rect.height() / 2.0 } else { PANEL_R.min(rect.height() / 2.0) };
-                let mut shape = vec![[px(rect.left() - 1.0), px(rect.top() - 1.0), px(rect.right() + 1.0), px(rect.bottom() + 1.0), px(radius + 1.0)]];
+                let ear_px = if ear > 0.5 { px(ear) } else { 0 };
+                let mut shape = vec![sys::ShapePart {
+                    l: px(rect.left()),
+                    t: px(rect.top()),
+                    r: px(rect.right()),
+                    b: px(rect.bottom()),
+                    rad: px(radius),
+                    ear: ear_px,
+                }];
                 for (r, ..) in &self.bubbles {
-                    shape.push([px(r.left() - 1.0), px(r.top() - 1.0), px(r.right() + 1.0), px(r.bottom() + 1.0), px(r.height() / 2.0 + 1.0)]);
+                    shape.push(sys::ShapePart {
+                        l: px(r.left() - 1.0),
+                        t: px(r.top() - 1.0),
+                        r: px(r.right() + 1.0),
+                        b: px(r.bottom() + 1.0),
+                        rad: px(r.height() / 2.0 + 1.0),
+                        ear: 0,
+                    });
                 }
-                let busy = animating || now.duration_since(self.win_busy_at) < WIN_SHRINK_AFTER;
-                let inside = |p: &[i32; 5], q: &[i32; 5]| q[0] <= p[0] && q[1] <= p[1] && q[2] >= p[2] && q[3] >= p[3];
-                let next = if busy && !self.shape_last.is_empty() {
-                    let mut grown = self.shape_last.clone();
-                    for p in shape {
-                        if !grown.iter().any(|q| inside(&p, q)) {
-                            grown.push(p);
-                        }
+                if let Some(sr) = snap_guide {
+                    if sr.x == Some(place::SnapX::Center) {
+                        let cx = rect.center().x;
+                        shape.push(sys::ShapePart { l: px(cx - 2.0), t: px(rect.top() - 8.0), r: px(cx + 2.0), b: px(rect.top() - 1.0), rad: 1, ear: 0 });
+                        shape.push(sys::ShapePart { l: px(cx - 2.0), t: px(rect.bottom() + 1.0), r: px(cx + 2.0), b: px(rect.bottom() + 8.0), rad: 1, ear: 0 });
                     }
-                    grown
-                } else {
-                    shape
-                };
-                if next != self.shape_last {
-                    sys::set_window_shape(hwnd, &next);
-                    self.shape_last = next;
+                    if let Some(lbl) = sr.label() {
+                        let tw = ctx.fonts(|f| f.layout_no_wrap(lbl.to_string(), semi(10.5), fg()).size().x);
+                        let badge = Rect::from_center_size(pos2(rect.center().x, rect.bottom() + 16.0), vec2(tw + 14.0, 18.0));
+                        shape.push(sys::ShapePart {
+                            l: px(badge.left() - 1.0),
+                            t: px(badge.top() - 1.0),
+                            r: px(badge.right() + 1.0),
+                            b: px(badge.bottom() + 1.0),
+                            rad: px(10.0),
+                            ear: 0,
+                        });
+                    }
                 }
-                if busy {
-                    ctx.request_repaint_after(WIN_SHRINK_AFTER);
+                // Точный регион без удержания старого (расширенного) силуэта: иначе при сжатии
+                // пилюли или закрытии панели на AMD/Intel остаются чёрные «крылья»/прямоугольник.
+                // SetWindowRgn вызывается с bRedraw=false и только когда форма реально изменилась.
+                if shape != self.shape_last {
+                    sys::set_window_shape(hwnd, &shape);
+                    self.shape_last = shape;
                 }
             }
         }
@@ -6788,15 +6811,8 @@ impl eframe::App for App {
                         },
                         sheen: self.sheen_at.elapsed().as_secs_f32() / 0.7,
                         rim: if slim { 0.20 } else if self.mode == Mode::Pill { 0.12 } else { 0.14 },
-                        ear: if !docked_top {
-                            0.0
-                        } else if slim {
-                            6.0
-                        } else if self.mode == Mode::Pill {
-                            12.0
-                        } else {
-                            18.0
-                        },
+                        ear,
+                        compat: self.compat_win,
                     };
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
@@ -7806,6 +7822,19 @@ fn prof_frame(now: Instant) {
             let _ = writeln!(f, "{n} {why}");
         }
         *st = Some((now, 0));
+    }
+}
+
+/// Размер вогнутых верхних «ушек» чёлки (общий для шейдера и SetWindowRgn в режиме совместимости).
+fn notch_ear(docked_top: bool, slim: bool, pill: bool, height: f32) -> f32 {
+    if !docked_top {
+        0.0
+    } else if slim {
+        6.0_f32.min(height.max(1.0))
+    } else if pill {
+        12.0_f32.min(height.max(1.0))
+    } else {
+        18.0_f32.min(height.max(1.0))
     }
 }
 
@@ -9780,8 +9809,9 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_always_on_top();
     }
     // без вертикальной синхронизации: частоту кадров остров задаёт сам (request_repaint_after),
-    // а драйвер, ожидая синхронизацию, крутил процессор вхолостую. Окно составляет DWM — разрывов нет
-    let options = eframe::NativeOptions { viewport, vsync: false, ..Default::default() };
+    // а драйвер, ожидая синхронизацию, крутил процессор вхолостую. Окно составляет DWM — разрывов нет.
+    // multisampling: 0 — MSAA-буфер на AMD/Intel ломает прозрачные WGL-форматы пикселей.
+    let options = eframe::NativeOptions { viewport, vsync: false, multisampling: 0, depth_buffer: 0, stencil_buffer: 0, ..Default::default() };
     eframe::run_native("Островок", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
