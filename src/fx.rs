@@ -34,6 +34,8 @@ pub struct Params {
     pub sheen: f32,
     /// яркость светлой линии по всему ободку: у открытой панели она сильнее, чтобы панель не терялась на тёмном фоне
     pub rim: f32,
+    /// размер вогнутых «ушек» на верхнем крае экрана (> 0 — режим пристыкованной чёлки/notch)
+    pub ear: f32,
 }
 
 pub struct Fx {
@@ -65,15 +67,15 @@ uniform vec4 u_glow;
 uniform float u_thick;
 uniform float u_sheen;
 uniform float u_rim;
+uniform float u_ear;
 out vec4 o;
 
-// Плавный Apple squircle: сохраняет мягкую большую кривизну углов (без «квадратности»),
-// у пилюль оставляет чистую круглую капсулу.
+// Плавный Apple squircle для плавающего режима (без «квадратности» и без «подушки»).
 float sdSquircle(vec2 p, vec2 b, float r) {
     float minB = min(b.x, b.y);
     float capMix = smoothstep(minB - 6.0, minB - 0.5, r);
-    float k = mix(2.65, 2.0, capMix);
-    float rc = min(r * mix(1.08, 1.0, capMix), minB);
+    float k = mix(2.6, 2.0, capMix);
+    float rc = min(r * mix(1.06, 1.0, capMix), minB);
     vec2 q = abs(p) - b + rc;
     float mx = max(q.x, q.y);
     if (mx <= 0.0) {
@@ -82,6 +84,29 @@ float sdSquircle(vec2 p, vec2 b, float r) {
     vec2 o = max(q, vec2(0.0));
     float lp = pow(pow(o.x, k) + pow(o.y, k), 1.0 / k);
     return lp - rc;
+}
+
+// Форма чёлки MacBook / macOS Notch: ровный стык с верхним краем экрана, вогнутые «ушки» сверху
+// и мягкие нижние углы.
+float sdNotch(vec2 p, vec2 b, float r, float ear) {
+    vec2 ap = vec2(abs(p.x), p.y);
+    float rb = min(r, min(b.x, b.y * 1.4));
+    vec2 hb = vec2(b.x, b.y + rb * 0.5);
+    vec2 bp = vec2(ap.x, p.y + rb * 0.5);
+    vec2 q = bp - hb + rb;
+    float mx = max(q.x, q.y);
+    float dBody = (mx <= 0.0) ? (mx - rb) : (length(max(q, vec2(0.0))) - rb);
+    float dTop = -b.y - p.y;
+    float body = max(dBody, dTop);
+    if (ear <= 0.5) return body;
+    vec2 earMin = vec2(b.x - 0.5, -b.y);
+    vec2 earMax = vec2(b.x + ear, -b.y + ear);
+    vec2 ec = (earMin + earMax) * 0.5;
+    vec2 eh = (earMax - earMin) * 0.5;
+    vec2 eq = abs(ap - ec) - eh;
+    float dEarBox = length(max(eq, vec2(0.0))) + min(max(eq.x, eq.y), 0.0);
+    float dCut = length(ap - vec2(b.x + ear, -b.y + ear)) - ear;
+    return min(body, max(dEarBox, -dCut));
 }
 
 // плавное объединение: рядом стоящие капли срастаются «шейкой»
@@ -94,7 +119,9 @@ float map(vec2 p) {
     float d = 1e5;
     for (int i = 0; i < 5; i++) {
         if (i >= u_n) break;
-        float di = sdSquircle(p - u_blob[i].xy, u_blob[i].zw, u_rad[i]);
+        float di = (i == 0 && u_ear > 0.5)
+            ? sdNotch(p - u_blob[i].xy, u_blob[i].zw, u_rad[i], u_ear)
+            : sdSquircle(p - u_blob[i].xy, u_blob[i].zw, u_rad[i]);
         d = (i == 0) ? di : smin(d, di, u_k);
     }
     // рябь по кромке
@@ -110,27 +137,28 @@ void main() {
     float d = map(p);
     float body = clamp(0.5 - d * u_ppp, 0.0, 1.0);
 
-    // мягкая тень строго по контуру squircle (гаснет внутри запаса окна 46 dp)
-    float wide = smoothstep(28.0, 0.0, map(p - vec2(0.0, 7.0)));
-    float tight = smoothstep(5.5, 0.0, map(p - vec2(0.0, 1.5)));
-    float shadow = 0.20 * wide * wide + 0.18 * tight;
-    float halo = u_glow.a * exp(-max(d, 0.0) / 4.5);
-    vec3 outside = u_glow.rgb * halo * 0.55;
-    float outside_a = clamp(shadow + halo * 0.32, 0.0, 1.0);
+    // при стыке с верхом экрана глушим рамку на кромке монитора и тень у вогнутых «ушек»
+    float topY = u_blob[0].y - u_blob[0].w;
+    float edgeMask = (u_ear > 0.5) ? smoothstep(topY, topY + 3.0, p.y) : 1.0;
+    float shadowMask = (u_ear > 0.5) ? smoothstep(topY + u_ear * 0.65, topY + u_ear * 1.35, p.y) : 1.0;
+
+    // чистая негромкая тень без «пухлого» ореола и без петель у «ушек»
+    float wide = smoothstep(20.0, 0.0, map(p - vec2(0.0, 5.0)));
+    float tight = smoothstep(4.0, 0.0, map(p - vec2(0.0, 1.2)));
+    float shadow = (0.13 * wide * wide + 0.14 * tight) * shadowMask;
+    float halo = u_glow.a * exp(-max(d, 0.0) / 4.0) * edgeMask;
+    vec3 outside = u_glow.rgb * halo * 0.50;
+    float outside_a = clamp(shadow + halo * 0.28, 0.0, 1.0);
     if (body <= 0.0) { o = vec4(outside, outside_a); return; }
 
-    // профиль выпуклой линзы Apple Liquid Glass по нормали SDF
-    vec2 e = vec2(0.75, 0.0);
+    // тонкая плоская хрустальная грань (без «надутой подушки» в середине)
+    vec2 e = vec2(0.65, 0.0);
     vec2 n = normalize(vec2(map(p + e.xy) - map(p - e.xy), map(p + e.yx) - map(p - e.yx)) + 1e-5);
-    float t = clamp(1.0 + d / u_thick, 0.0, 1.0);   // 0 внутри, 1 на внешней кромке
-    float z = sqrt(max(1.0 - t * t, 0.0));
-    vec3 N = normalize(vec3(n * t, z + 0.10));
+    float t = clamp(1.0 + d / u_thick, 0.0, 1.0);
+    float bend = pow(t, 2.8);
 
-    // диагональный верхне-левый свет + мягкий контровой отскок справа-снизу
-    vec2 l2 = normalize(vec2(-0.42, -0.91));
-    vec3 L = normalize(vec3(l2 * 0.85, 0.52));
-    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-    float ndh = max(dot(N, H), 0.0);
+    // спокойный верхне-левый свет + еле заметный контровой отскок справа-снизу
+    vec2 l2 = normalize(vec2(-0.38, -0.92));
     float toward = max(dot(n, l2), 0.0);
     float away = max(dot(n, -l2), 0.0);
 
@@ -139,59 +167,40 @@ void main() {
 
     vec3 col;
     if (u_has > 0.5) {
-        // настоящее преломление и хроматическая дисперсия на видеокарте прямо по кромке squircle
+        // тонкая линза строго по фаске кромки (центр — оптически чистое плоское стекло)
         vec2 size = max(u_cap.zw - u_cap.xy, vec2(1.0));
-        float bend = pow(t, 2.6);
-        float shift = u_thick * 1.35 * bend;
+        float shift = u_thick * 1.05 * bend;
         vec2 uv = (p - n * shift - u_cap.xy) / size;
-        vec2 disp = n * bend * 6.5 / size;
+        vec2 disp = n * bend * 2.8 / size;
         vec2 uvR = clamp(uv + disp, 0.002, 0.998);
         vec2 uvG = clamp(uv, 0.002, 0.998);
         vec2 uvB = clamp(uv - disp, 0.002, 0.998);
         col = vec3(texture(u_tex, uvR).r, texture(u_tex, uvG).g, texture(u_tex, uvB).b);
         float g = dot(col, vec3(0.299, 0.587, 0.114));
-        col = mix(vec3(g), col, 1.32);
-        // мягкая дымка стекла с лёгким верхним осветлением
-        vec3 adaptTint = mix(u_tint * 1.55 + 0.030, u_tint * 0.95 + 0.008, rel.y);
+        col = mix(vec3(g), col, 1.24);
+        vec3 adaptTint = mix(u_tint * 1.35 + 0.015, u_tint * 0.95 + 0.005, rel.y);
         col = mix(col, adaptTint, u_dim);
     } else {
-        // дымчатый обсидиановый Liquid Glass без захвата фона (режим «виден на записи экрана»)
-        col = mix(u_tint * 1.95 + vec3(0.042, 0.044, 0.050), u_tint * 0.92 + vec3(0.008, 0.009, 0.012), rel.y);
-        // деликатное диагональное отражение среды в верхней части стекла
-        float envDiag = smoothstep(0.68, 0.0, rel.x * 0.48 + rel.y * 0.85);
-        col += vec3(0.76, 0.82, 0.92) * 0.042 * envDiag * envDiag;
+        // чистый матово-чёрный корпус чёлки / обсидиановое стекло без «пятнистых» бликов
+        col = mix(u_tint * 1.25 + vec3(0.016, 0.017, 0.020), u_tint * 0.92 + vec3(0.006, 0.007, 0.009), rel.y);
     }
 
-    // оптическая глубина толстого стекла: лёгкое потемнение впадины мениска и светлая выпуклая кайма
-    float trough = smoothstep(0.35, 0.72, t) * (1.0 - smoothstep(0.74, 0.98, t));
-    col *= 1.0 - 0.16 * trough;
-    float innerCaustic = smoothstep(0.62, 1.0, t);
-    float bevelLight = 0.35 * toward + 0.25 * away * away + 0.18;
-    col += mix(vec3(0.92, 0.95, 1.0), u_glow.rgb, u_glow.a * 0.55) * 0.11 * innerCaustic * bevelLight;
+    // бритвенно тонкий внутренний отблеск только у самой фаски + точная hairline-кромка
+    col += mix(vec3(0.92, 0.95, 1.0), u_glow.rgb, u_glow.a * 0.5) * 0.045 * pow(t, 4.0) * (0.45 + 0.55 * toward) * edgeMask;
+    float rimLine = smoothstep(1.15, 0.0, -d) * edgeMask;
+    float rimSpec = u_rim * 0.55 + 0.14 * pow(toward, 1.6) + 0.08 * pow(away, 2.0);
+    col += vec3(0.92, 0.95, 1.0) * rimLine * rimSpec;
+    col += u_glow.rgb * u_glow.a * pow(t, 4.2) * 0.20 * edgeMask;
 
-    // верхний мягкий блик на скруглении
-    col += vec3(0.96, 0.98, 1.0) * 0.085 * pow(ndh, 14.0);
-
-    // фирменная двойная Fresnel-кромка Liquid Glass: яркая верхне-левая дуга + тихий отскок справа-снизу
-    float rimLine = smoothstep(1.55, 0.0, -d);
-    float rimTop = pow(toward, 1.5);
-    float rimBot = pow(away, 2.1) * 0.52;
-    vec3 rimCol = mix(vec3(0.88, 0.92, 1.0), vec3(1.0, 0.96, 0.92), away * 0.35);
-    col += rimCol * rimLine * (u_rim * 0.65 + 0.34 * rimTop + 0.24 * rimBot);
-
-    // деликатное микро-отсвечивание под кромкой (Френель) и свечение обложки трека
-    col += vec3(0.90, 0.95, 1.0) * 0.055 * pow(1.0 - N.z, 3.0);
-    col += u_glow.rgb * u_glow.a * pow(t, 3.6) * 0.26;
-
-    // световая полоса, пробегающая по стеклу при раскрытии и наведении
+    // световая полоса, пробегающая по корпусу при раскрытии и наведении
     if (u_sheen > 0.0 && u_sheen < 1.0) {
         float x0 = u_blob[0].x - u_blob[0].z - 60.0 + (2.0 * u_blob[0].z + 120.0) * u_sheen;
         float sx = p.x + (p.y - u_blob[0].y) * 0.55;
         float band = exp(-pow((sx - x0) / 28.0, 2.0));
-        col += vec3(1.0) * band * 0.11 * sin(3.14159 * u_sheen);
+        col += vec3(1.0) * band * 0.08 * sin(3.14159 * u_sheen);
     }
 
-    col += (hash(px) - 0.5) * 0.011;
+    col += (hash(px) - 0.5) * 0.009;
     col = clamp(col, 0.0, 1.0);
 
     float op = (u_has > 0.5) ? 1.0 : u_dim;
@@ -255,6 +264,7 @@ impl Fx {
             gl.uniform_1_f32(loc("u_thick").as_ref(), p.thick);
             gl.uniform_1_f32(loc("u_sheen").as_ref(), p.sheen);
             gl.uniform_1_f32(loc("u_rim").as_ref(), p.rim);
+            gl.uniform_1_f32(loc("u_ear").as_ref(), p.ear);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, tex);
             gl.uniform_1_i32(loc("u_tex").as_ref(), 0);

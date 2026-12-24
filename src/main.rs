@@ -31,7 +31,7 @@ const DEFAULT_BLUR: &str = "off";
 const TOP: f32 = 6.0;
 const PILL_H: f32 = 36.0;
 const PANEL_W: f32 = 700.0;
-const PANEL_R: f32 = 34.0;
+const PANEL_R: f32 = 26.0;
 const ROW_H: f32 = 34.0;
 
 /// Основной цвет текста выбранной темы.
@@ -6291,7 +6291,11 @@ impl eframe::App for App {
         let animating = !settled || (self.slim_k - slim_t).abs() > 0.01;
         self.size_settled = settled;
 
-        let top_y = TOP + self.drop_y - 2.0 * self.slim_k;
+        let docked_top = self.spot.is_none_or(|s| {
+            let mon = sys::monitor_at((s[0] + WIN_W / 2.0 * ppp) as i32, (s[1] + 20.0 * ppp) as i32);
+            (s[1] - mon[1] as f32).abs() <= 2.0
+        }) && self.drag.is_none_or(|d| !d.2 || self.drag_snap.is_some_and(|sr| sr.y == Some(place::SnapY::Top)));
+        let top_y = if docked_top { self.drop_y } else { TOP + self.drop_y - 2.0 * self.slim_k };
         let rect_v = Rect::from_min_size(pos2(WIN_W / 2.0 - self.size.x / 2.0, top_y), self.size);
         let layout_v = Rect::from_min_size(pos2(WIN_W / 2.0 - target.x / 2.0, top_y), target);
 
@@ -6778,12 +6782,21 @@ impl eframe::App for App {
                         thick: if slim {
                             1.5
                         } else if self.mode == Mode::Pill {
-                            (rect.width().min(rect.height()) / 2.0 * 0.92).clamp(4.0, 16.0)
+                            7.0
                         } else {
-                            28.0
+                            10.0
                         },
                         sheen: self.sheen_at.elapsed().as_secs_f32() / 0.7,
-                        rim: if slim { 0.24 } else if self.mode == Mode::Pill { 0.14 } else { 0.18 },
+                        rim: if slim { 0.20 } else if self.mode == Mode::Pill { 0.12 } else { 0.14 },
+                        ear: if !docked_top {
+                            0.0
+                        } else if slim {
+                            6.0
+                        } else if self.mode == Mode::Pill {
+                            12.0
+                        } else {
+                            18.0
+                        },
                     };
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
