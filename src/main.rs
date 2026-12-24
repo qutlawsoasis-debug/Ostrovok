@@ -468,6 +468,8 @@ enum Msg {
     IconStart(u64, String, bool),
     /// картинка из буфера обмена, прочитанная в фоне
     ClipImg(usize, usize, Vec<u8>),
+    /// глобальный бинд точного переключения устройства вывода звука
+    AudioSwitch(String),
 }
 
 #[derive(Clone)]
@@ -504,6 +506,8 @@ struct Item {
 enum Seg {
     Thumb,
     Track(String),
+    /// живая караоке-строка: текст, доля пропетого 0…1, появление строки 0…1
+    Lyric { text: String, progress: f32, fresh: f32 },
     Eq,
     Text(String, Color32),
     /// непрочитанные сообщения: число на цветной капсуле мессенджера
@@ -769,6 +773,13 @@ struct App {
     pick_at: Option<Instant>,
     lyrics: Vec<(f64, String)>,
     lyrics_key: String,
+    /// активные устройства вывода звука, опрос в фоне и глобальные бинды переключения
+    audio_outs: Vec<sys::AudioOut>,
+    audio_outs_at: Instant,
+    audio_outs_probe: Probe<Vec<sys::AudioOut>>,
+    audio_hk: sys::AudioHotkeys,
+    audio_bind_target: Option<String>,
+    audio_bind_hint: Option<String>,
     /// системное размытие фона включено (None — ещё не пробовали)
     acrylic: Option<bool>,
     /// последнее заданное положение и размер настоящего окна
@@ -959,6 +970,18 @@ impl App {
             })
         };
         let now = Instant::now();
+        let audio_hk = {
+            let init_binds = if test_mode() {
+                Vec::new()
+            } else {
+                cfg.audio_binds.iter().map(|b| (b.id.clone(), b.mods, b.vk)).collect()
+            };
+            let (tx, ctx) = (tx.clone(), ctx.clone());
+            sys::spawn_audio_hotkeys(init_binds, move |dev_id| {
+                let _ = tx.send(Msg::AudioSwitch(dev_id));
+                ctx.request_repaint();
+            })
+        };
         let mut app = Self {
             mode: Mode::Pill,
             tab: Tab::Home,
@@ -1100,6 +1123,12 @@ impl App {
             pick_at: None,
             lyrics: Vec::new(),
             lyrics_key: String::new(),
+            audio_outs: Vec::new(),
+            audio_outs_at: now - Duration::from_secs(10),
+            audio_outs_probe: Probe::new(),
+            audio_hk,
+            audio_bind_target: None,
+            audio_bind_hint: None,
             acrylic: None,
             win_last: None,
             win_span: None,
@@ -1992,6 +2021,7 @@ impl App {
                         self.lyrics = lines;
                     }
                 }
+                Msg::AudioSwitch(dev_id) => self.switch_audio_output(&dev_id),
                 Msg::Shot(w, h, px) => self.save_shot_bg(ctx, w, h, px),
                 Msg::ShotSaved(w, h, px, res) => match res {
                     // файл пишется секунду-другую: если за это время открыли поиск или размечают
@@ -2432,7 +2462,16 @@ impl App {
             v.push(Seg::Thumb);
         }
         if let Some(m) = self.media_now.as_ref().filter(|m| m.playing || self.hover_was) {
-            v.push(Seg::Track(if m.artist.trim().is_empty() { m.title.clone() } else { format!("{} — {}", m.title, m.artist) }));
+            if m.playing && !self.hover_was && self.cfg.lyrics && !self.cfg.no_pill_lyrics {
+                let at = m.pos + m.at.elapsed().as_secs_f64();
+                if let Some((text, progress, fresh)) = current_lyric_line(&self.lyrics, at) {
+                    v.push(Seg::Lyric { text, progress, fresh });
+                } else {
+                    v.push(Seg::Track(if m.artist.trim().is_empty() { m.title.clone() } else { format!("{} — {}", m.title, m.artist) }));
+                }
+            } else {
+                v.push(Seg::Track(if m.artist.trim().is_empty() { m.title.clone() } else { format!("{} — {}", m.title, m.artist) }));
+            }
         }
         v.push(Seg::Text(chrono::Local::now().format("%H:%M").to_string(), fg()));
         // итог последней игры — 10 минут после неё, если не играет музыка
@@ -2479,18 +2518,23 @@ impl App {
 
     fn pill_width(&self, ctx: &egui::Context, segs: &[Seg]) -> f32 {
         let mut w = 58.0;
+        let mut has_lyric = false;
         for s in segs {
             w += match s {
                 Seg::Thumb => 20.0,
                 Seg::Eq => meter::EQ_W,
                 Seg::Track(t) => ctx.fonts(|f| f.layout_no_wrap(t.clone(), semi(13.0), fg()).size().x).clamp(96.0, 170.0),
+                Seg::Lyric { text, .. } => {
+                    has_lyric = true;
+                    ctx.fonts(|f| f.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x).clamp(112.0, 296.0) + 4.0
+                }
                 Seg::Text(t, _) => ctx.fonts(|f| f.layout_no_wrap(t.clone(), semi(13.5), fg()).size().x),
                 Seg::Badge(n, _) => badge_w(ctx, *n),
                 Seg::InUse(_) => 8.0,
                 Seg::Battery(pct, _) => 25.0 + ctx.fonts(|f| f.layout_no_wrap(format!("{pct}%"), semi(12.5), fg()).size().x),
             } + 10.0;
         }
-        (w + 6.0).clamp(120.0, 520.0)
+        (w + 6.0).clamp(120.0, if has_lyric { 600.0 } else { 520.0 })
     }
 
     /// Персонаж в пилюле. Прорисовка глаз и персонажей перенесена из Atoll (Views/CharacterView.cs, MIT).
@@ -2759,6 +2803,15 @@ impl App {
                         let h = full.size().y;
                         p.with_clip_rect(area.intersect(rect)).galley(pos2(x - shift, cy - h / 2.0), full, fg());
                     }
+                    x += w + 10.0;
+                }
+                Seg::Lyric { text, progress, fresh } => {
+                    let full_w = p.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x;
+                    let w = full_w.clamp(112.0, 296.0) + 4.0;
+                    let area = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())).shrink2(vec2(2.0, 0.0)).intersect(rect);
+                    let ease = 1.0 - (1.0 - *fresh).powi(3);
+                    let y_off = (1.0 - ease) * 7.0;
+                    draw_karaoke_text(&p, area, text, semi(13.0), *progress, ease, y_off, Align2::LEFT_CENTER);
                     x += w + 10.0;
                 }
                 Seg::Text(t, c) => {
@@ -3151,11 +3204,17 @@ impl App {
             if let Some(m) = self.media_now.clone() {
                 let text = p.with_clip_rect(Rect::from_min_max(pos2(x, music_r.top()), pos2(music_r.right() - 12.0, music_r.bottom())));
                 let at = if m.playing { m.pos + m.at.elapsed().as_secs_f64() } else { m.pos };
-                let lyric = self.lyrics.iter().rev().find(|l| l.0 <= at).map(|l| l.1.clone());
+                let lyric = current_lyric_line(&self.lyrics, at);
                 text.text(pos2(x, music_r.top() + 12.0), Align2::LEFT_TOP, elide(&text, &m.title, semi(16.0), music_r.right() - 26.0 - x), semi(16.0), fg());
                 match lyric {
-                    Some(line) => text.text(pos2(x, music_r.top() + 34.0), Align2::LEFT_TOP, elide(&text, &line, FontId::proportional(13.0), music_r.right() - 26.0 - x), FontId::proportional(13.0), accent()),
-                    None => text.text(pos2(x, music_r.top() + 34.0), Align2::LEFT_TOP, elide(&text, &m.artist, FontId::proportional(13.0), music_r.right() - 26.0 - x), FontId::proportional(13.0), dim()),
+                    Some((line, prog, fresh)) => {
+                        let ease = 1.0 - (1.0 - fresh).powi(3);
+                        let lr = Rect::from_min_max(pos2(x, music_r.top() + 33.0), pos2(music_r.right() - 20.0, music_r.top() + 54.0));
+                        draw_karaoke_text(&text, lr, &line, FontId::proportional(13.0), prog, ease, (1.0 - ease) * 4.0, Align2::LEFT_CENTER);
+                    }
+                    None => {
+                        text.text(pos2(x, music_r.top() + 34.0), Align2::LEFT_TOP, elide(&text, &m.artist, FontId::proportional(13.0), music_r.right() - 26.0 - x), FontId::proportional(13.0), dim());
+                    }
                 };
                 if m.dur > 0.0 {
                     let bar_c = self.album.map_or(accent(), |c| mix(Color32::from_rgb(c[0], c[1], c[2]), fg(), 0.25));
@@ -4239,40 +4298,127 @@ impl App {
 
     /// Система → Звук: слева ручка общей громкости и микрофон, справа — программы со своими ползунками.
     fn ui_sound(&mut self, ui: &mut egui::Ui) {
+        let now = Instant::now();
         if self.mixer_at.elapsed() > Duration::from_millis(900) && !ui.input(|i| i.pointer.any_down()) {
-            self.mixer_at = Instant::now();
+            self.mixer_at = now;
             self.vol = sys::volume();
             self.mic = sys::mic_muted();
         }
-        // программы со звуком — в фоне: для каждой открывается процесс, это заметно на слабых ПК.
-        // Пока тянут ползунок, свежий список не подставляем — он перебил бы перетаскивание
         if !ui.input(|i| i.pointer.any_down()) {
             self.mixer_probe.kick(Duration::from_millis(900), ui.ctx(), sys::app_volumes);
             if let Some(m) = self.mixer_probe.take() {
                 self.mixer = m;
             }
+            self.audio_outs_probe.kick(Duration::from_secs(2), ui.ctx(), sys::audio_outputs);
+            if let Some(list) = self.audio_outs_probe.take() {
+                self.audio_outs = list;
+                let binds = &self.cfg.audio_binds;
+                self.audio_outs.sort_by(|a, b| {
+                    let ab = binds.iter().any(|x| x.id == a.id);
+                    let bb = binds.iter().any(|x| x.id == b.id);
+                    b.active.cmp(&a.active).then_with(|| bb.cmp(&ab)).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                });
+                self.audio_outs_at = now;
+            }
         }
-        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 190.0), Sense::hover());
+        // Захват горячей клавиши для выбранного устройства вывода
+        if let Some(target_id) = self.audio_bind_target.clone() {
+            let mut done_bind: Option<Result<Option<(u32, u32)>, &'static str>> = None;
+            ui.ctx().input_mut(|inp| {
+                let mods = (if inp.modifiers.ctrl || inp.modifiers.command { 2u32 } else { 0 })
+                    | (if inp.modifiers.alt { 1u32 } else { 0 })
+                    | (if inp.modifiers.shift { 4u32 } else { 0 });
+                if inp.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                    done_bind = Some(Ok(None)); // отмена без изменений
+                    self.audio_bind_target = None;
+                    self.audio_bind_hint = None;
+                    return;
+                }
+                let pressed: Vec<egui::Key> = inp
+                    .events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key, pressed: true, repeat: false, .. } => Some(*key),
+                        _ => None,
+                    })
+                    .collect();
+                for k in pressed {
+                    if matches!(k, egui::Key::Backspace | egui::Key::Delete) {
+                        done_bind = Some(Err("clear"));
+                        return;
+                    }
+                    let Some(vk) = sys::egui_key_to_vk(k) else { continue };
+                    if (mods == 1 && vk == 0x20) || (mods == 3 && vk == 0x20) {
+                        done_bind = Some(Err("Alt + Space занят поиском"));
+                        return;
+                    }
+                    if mods == 0 && !sys::is_fn_vk(vk) {
+                        done_bind = Some(Err("добавьте Ctrl, Alt или Shift (либо F1–F12)"));
+                        return;
+                    }
+                    done_bind = Some(Ok(Some((mods, vk))));
+                    return;
+                }
+            });
+            match done_bind {
+                Some(Ok(Some((mods, vk)))) => {
+                    let name = self.audio_outs.iter().find(|d| d.id == target_id).map(|d| sys::short_audio_name(&d.name)).unwrap_or_default();
+                    self.cfg.audio_binds.retain(|b| b.id != target_id && !(b.mods == mods && b.vk == vk));
+                    self.cfg.audio_binds.push(store::AudioBind { id: target_id, name, mods, vk });
+                    self.cfg.save();
+                    self.reload_audio_hotkeys();
+                    self.audio_bind_target = None;
+                    self.audio_bind_hint = None;
+                }
+                Some(Ok(None)) => {}
+                Some(Err("clear")) => {
+                    self.cfg.audio_binds.retain(|b| b.id != target_id);
+                    self.cfg.save();
+                    self.reload_audio_hotkeys();
+                    self.audio_bind_target = None;
+                    self.audio_bind_hint = None;
+                }
+                Some(Err(msg)) => {
+                    self.audio_bind_hint = Some(msg.to_string());
+                }
+                None => {}
+            }
+        }
+
         let p = ui.painter().clone();
         let red = Color32::from_rgb(0xFF, 0x6B, 0x6B);
+        let green = Color32::from_rgb(0x30, 0xD1, 0x58);
+        let orange = Color32::from_rgb(0xFF, 0x9F, 0x0A);
+        let total_w = ui.available_width();
+        let gap = 10.0;
+        let left_w = 248.0;
+        let right_w = (total_w - left_w - gap).max(200.0);
+        let top_h = 186.0;
 
-        // ── ручка громкости: тянуть по кругу, колесо — по два процента, щелчок — без звука
-        let c = pos2(area.left() + 84.0, area.top() + 76.0);
+        // ── верхний ряд: две ровные карточки («Громкость» и «Вывод звука»)
+        let (top_row, _) = ui.allocate_exact_size(vec2(total_w, top_h), Sense::hover());
+        let vol_card = Rect::from_min_size(top_row.min, vec2(left_w, top_h));
+        let out_card = Rect::from_min_size(pos2(vol_card.right() + gap, top_row.top()), vec2(right_w, top_h));
+        glass_chip(&p, vol_card, R_CARD, 0.55);
+        glass_chip(&p, out_card, R_CARD, 0.55);
+
+        // ── левая карточка: компактное кольцо громкости + пресеты + микрофон
+        p.text(pos2(vol_card.left() + 14.0, vol_card.top() + 16.0), Align2::LEFT_CENTER, "ГРОМКОСТЬ", semi(10.5), dim());
+        let c = pos2(vol_card.center().x, vol_card.top() + 70.0);
         match self.vol {
             Some((level, muted)) => {
                 let resp = ui
-                    .interact(Rect::from_center_size(c, vec2(152.0, 152.0)), ui.id().with("knob"), Sense::click_and_drag())
-                    .on_hover_text(if muted { "Щелчок — включить звук" } else { "Тяните по кругу или крутите колесо; щелчок — без звука" });
+                    .interact(Rect::from_center_size(c, vec2(104.0, 104.0)), ui.id().with("knob"), Sense::click_and_drag())
+                    .on_hover_text(if muted { "Щелчок — включить звук" } else { "Тяните по кругу или колесо; щелчок — без звука" });
                 let mut v = level;
                 if resp.dragged() {
                     if let Some(pt) = resp.interact_pointer_pos() {
                         let d = pt - c;
-                        if d.length() > 14.0 {
+                        if d.length() > 10.0 {
                             let mut f = d.x.atan2(-d.y) / std::f32::consts::TAU;
                             if f < 0.0 {
                                 f += 1.0;
                             }
-                            // через верхнюю точку ручка не перескакивает с нуля на сто и обратно
                             v = if (f - level).abs() < 0.5 { f } else if level > 0.5 { 1.0 } else { 0.0 };
                         }
                     }
@@ -4288,80 +4434,45 @@ impl App {
                 if (v - level).abs() > 0.002 {
                     sys::set_volume(v);
                     self.vol = Some((v, muted));
-                    // громкость выбрали рукой — тихий режим больше не держим
                     self.quiet_prev = None;
                 }
                 let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.12);
                 let tone = if muted { Color32::from_rgb(120, 120, 134) } else { accent() };
-                ring(&p, c, 62.0, 8.0 + 2.0 * hot, v, tone);
+                ring(&p, c, 40.0, 6.0 + 1.5 * hot, v, tone);
                 let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * v;
-                p.circle_filled(c + vec2(a.cos(), a.sin()) * 62.0, 6.0 + 2.0 * hot, Color32::WHITE);
-                p.text(c - vec2(0.0, 6.0), Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), light(34.0), if muted { dim() } else { fg() });
-                p.text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, if muted { "без звука" } else { "громкость" }, FontId::proportional(11.5), if muted { red } else { dim() });
+                p.circle_filled(c + vec2(a.cos(), a.sin()) * 40.0, 4.5 + 1.2 * hot, Color32::WHITE);
+                p.text(c - vec2(0.0, 4.0), Align2::CENTER_CENTER, format!("{:.0}", v * 100.0), light(23.0), if muted { dim() } else { fg() });
+                p.text(c + vec2(0.0, 16.0), Align2::CENTER_CENTER, if muted { "без звука" } else { "%" }, FontId::proportional(10.5), if muted { red } else { dim() });
             }
             None => {
-                ring(&p, c, 62.0, 8.0, 0.0, dim());
-                p.text(c, Align2::CENTER_CENTER, "нет звука", FontId::proportional(12.0), dim());
+                ring(&p, c, 40.0, 6.0, 0.0, dim());
+                p.text(c, Align2::CENTER_CENTER, "—", FontId::proportional(16.0), dim());
             }
         }
-        // ── микрофон под ручкой: строка без рамки
+        // пресеты громкости в один аккуратный ряд
         {
-            let r = Rect::from_center_size(pos2(c.x, area.bottom() - 14.0), vec2(156.0, 28.0));
-            let resp = ui.interact(r, ui.id().with("mic"), Sense::click());
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
-            let (state, color) = match self.mic {
-                Some(true) => ("микрофон выключен", red),
-                Some(false) => ("микрофон включён", Color32::from_rgb(0x7B, 0xE0, 0x9A)),
-                None => ("микрофон не найден", dim()),
-            };
-            if hov > 0.0 {
-                p.rect_filled(r, Rounding::same(14.0), rgba(255, 255, 255, (22.0 * hov) as u8));
-            }
-            p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, "\u{E720}", FontId::proportional(14.0), color);
-            p.text(pos2(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, state, FontId::proportional(12.0), mix(dim(), fg(), hov));
-            if resp.clicked() {
-                if let Some(m) = self.mic {
-                    sys::set_mic_mute(!m);
-                    self.mic = Some(!m);
-                }
-            }
-        }
-
-        // ── ряд громкости: «Тихо» (20% и обратно) и четыре пресета
-        {
-            ui.add_space(6.0);
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+            let pr = Rect::from_min_size(pos2(vol_card.left() + 10.0, vol_card.top() + 120.0), vec2(vol_card.width() - 20.0, 24.0));
             let level = self.vol.map(|v| v.0);
             let on = level.is_some();
             let current = level.and_then(preset_index);
-            let moon = Color32::from_rgb(0xB4, 0x9C, 0xFF);
-            let quiet_w = 96.0;
-            let step = (row.width() - quiet_w - 8.0) / VOL_PRESETS.len() as f32;
+            let count = (VOL_PRESETS.len() + 1) as f32;
+            let cg = 4.0;
+            let cw = (pr.width() - cg * (count - 1.0)) / count;
             let mut pick: Option<f32> = None;
             let mut toggle = false;
             for k in 0..=VOL_PRESETS.len() {
-                let r = if k == 0 {
-                    Rect::from_min_size(row.min, vec2(quiet_w, row.height()))
-                } else {
-                    Rect::from_min_size(pos2(row.left() + quiet_w + 8.0 + step * (k - 1) as f32, row.top()), vec2(step - 6.0, row.height()))
-                };
+                let r = Rect::from_min_size(pos2(pr.left() + k as f32 * (cw + cg), pr.top()), vec2(cw, pr.height()));
                 let resp = ui.interact(r, ui.id().with(("vol-chip", k)), if on { Sense::click() } else { Sense::hover() });
-                let resp = if k == 0 { resp.on_hover_text(if self.quiet_prev.is_some() { "Вернуть прежнюю громкость" } else { "Тихо: громкость 20%, повторно — как было" }) } else { resp };
                 let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered() && on, 0.12);
                 let lit = if k == 0 { self.quiet_prev.is_some() } else { current == Some(k - 1) && self.quiet_prev.is_none() };
                 let glow = ui.ctx().animate_bool_with_time(resp.id.with("lit"), lit, 0.18);
-                glass_chip(&p, r, R_ROW, 0.4 + 0.5 * hov);
-                let tone = if k == 0 { moon } else { accent() };
-                if glow > 0.0 {
-                    p.rect_filled(r.shrink(1.0), Rounding::same(14.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (60.0 * glow) as u8));
-                }
-                let ink = if !on { dim() } else { mix(mix(dim(), fg(), hov), fg(), glow) };
-                if k == 0 {
-                    p.text(pos2(r.left() + 20.0, r.center().y), Align2::CENTER_CENTER, "\u{E708}", FontId::proportional(13.0), if on { moon } else { dim() });
-                    p.text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, if self.quiet_prev.is_some() { "Как было" } else { "Тихо" }, semi(12.0), ink);
+                p.rect_filled(r, Rounding::same(8.0), rgba(255, 255, 255, (10.0 + 16.0 * hov + 24.0 * glow) as u8));
+                let lbl = if k == 0 {
+                    if self.quiet_prev.is_some() { "Назад".to_string() } else { "Тихо".to_string() }
                 } else {
-                    p.text(r.center(), Align2::CENTER_CENTER, format!("{:.0}%", VOL_PRESETS[k - 1] * 100.0), semi(12.0), ink);
-                }
+                    format!("{:.0}", VOL_PRESETS[k - 1] * 100.0)
+                };
+                p.text(r.center(), Align2::CENTER_CENTER, lbl, semi(10.5), if !on { dim() } else { mix(dim(), fg(), hov.max(glow)) });
                 if resp.clicked() {
                     if k == 0 { toggle = true } else { pick = Some(VOL_PRESETS[k - 1]) }
                 }
@@ -4386,24 +4497,140 @@ impl App {
                 }
             }
         }
+        // переключатель микрофона
+        {
+            let r = Rect::from_min_size(pos2(vol_card.left() + 10.0, vol_card.bottom() - 34.0), vec2(vol_card.width() - 20.0, 26.0));
+            let resp = ui.interact(r, ui.id().with("mic"), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+            let (state, color) = match self.mic {
+                Some(true) => ("Микрофон выключен", red),
+                Some(false) => ("Микрофон включён", orange),
+                None => ("Микрофон не найден", dim()),
+            };
+            p.rect_filled(r, Rounding::same(9.0), rgba(255, 255, 255, (10.0 + 18.0 * hov) as u8));
+            if self.mic.is_some() {
+                p.circle_filled(pos2(r.left() + 12.0, r.center().y), 3.2, color);
+            }
+            p.text(pos2(r.left() + 22.0, r.center().y), Align2::LEFT_CENTER, state, semi(11.5), mix(dim(), fg(), 0.65 + 0.35 * hov));
+            if resp.clicked() {
+                if let Some(m) = self.mic {
+                    sys::set_mic_mute(!m);
+                    self.mic = Some(!m);
+                }
+            }
+        }
 
-        // ── программы: простые строки с тонкими разделителями, без рамок
-        let list = Rect::from_min_max(pos2(area.left() + 190.0, area.top()), area.max);
-        p.line_segment([pos2(list.left() - 12.0, area.top() + 8.0), pos2(list.left() - 12.0, area.bottom() - 8.0)], Stroke::new(1.0_f32, rgba(255, 255, 255, 22)));
+        // ── правая карточка: реальные устройства вывода звука + точные бинды
+        p.text(pos2(out_card.left() + 14.0, out_card.top() + 16.0), Align2::LEFT_CENTER, "ВЫВОД ЗВУКА И БИНДЫ", semi(10.5), dim());
+        if let Some(hint) = &self.audio_bind_hint {
+            p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, hint, FontId::proportional(10.5), orange);
+        } else if self.audio_bind_target.is_some() {
+            p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, "Esc — отмена · Del — сброс", FontId::proportional(10.5), accent());
+        } else {
+            p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, "клик — переключить", FontId::proportional(10.5), dim());
+        }
+        let failed = self.audio_hk.failed();
+        let dev_list = Rect::from_min_max(pos2(out_card.left() + 8.0, out_card.top() + 30.0), pos2(out_card.right() - 8.0, out_card.bottom() - 8.0));
+        if self.audio_outs.is_empty() {
+            p.text(dev_list.center(), Align2::CENTER_CENTER, "Устройства вывода загружаются…", FontId::proportional(12.0), dim());
+        } else {
+            let mut switch_to: Option<String> = None;
+            let mut start_bind: Option<String> = None;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dev_list));
+            egui::ScrollArea::vertical().id_salt("audio-outs").auto_shrink([false, false]).show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for (idx, dev) in self.audio_outs.iter().enumerate() {
+                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width() - 4.0, 34.0), Sense::hover());
+                    let p = ui.painter();
+                    let capturing = self.audio_bind_target.as_deref() == Some(dev.id.as_str());
+                    let bind = self.cfg.audio_binds.iter().find(|b| b.id == dev.id);
+                    let conflict = failed.iter().any(|id| id == &dev.id);
+                    let bind_label = if capturing {
+                        "Клавиша…".to_string()
+                    } else if let Some(b) = bind {
+                        sys::format_hotkey(b.mods, b.vk)
+                    } else {
+                        "Бинд".to_string()
+                    };
+                    let bw = p.layout_no_wrap(bind_label.clone(), semi(10.5), fg()).size().x.max(40.0) + 16.0;
+                    let bind_r = Rect::from_min_size(pos2(row.right() - bw - 2.0, row.center().y - 11.0), vec2(bw, 22.0));
+                    let dev_r = Rect::from_min_max(row.min, pos2(bind_r.left() - 6.0, row.bottom()));
+
+                    let d_resp = ui.interact(dev_r, ui.id().with(("out-dev", idx)), Sense::click()).on_hover_text(&dev.name);
+                    let d_hov = ui.ctx().animate_bool_with_time(d_resp.id.with("hov"), d_resp.hovered(), 0.10);
+                    p.rect_filled(row, Rounding::same(9.0), rgba(255, 255, 255, if dev.active { 18 } else { (6.0 + 12.0 * d_hov) as u8 }));
+                    if dev.active {
+                        p.circle_filled(pos2(row.left() + 12.0, row.center().y), 3.4, green);
+                    } else {
+                        p.circle_stroke(pos2(row.left() + 12.0, row.center().y), 3.0, Stroke::new(1.0_f32, rgba(255, 255, 255, 65)));
+                    }
+                    let short = sys::short_audio_name(&dev.name);
+                    let max_nw = (dev_r.width() - 28.0).max(40.0);
+                    let ink = if dev.active { fg() } else { mix(dim(), fg(), 0.55 + 0.45 * d_hov) };
+                    p.text(pos2(row.left() + 23.0, row.center().y), Align2::LEFT_CENTER, fit_text(p, &short, semi(12.0), max_nw), semi(12.0), ink);
+                    if d_resp.clicked() && !dev.active {
+                        switch_to = Some(dev.id.clone());
+                    }
+
+                    let tip = if conflict {
+                        "Клавиша занята другой программой — нажмите, чтобы переназначить"
+                    } else if bind.is_some() {
+                        "Нажмите, чтобы сменить клавишу (Del — убрать)"
+                    } else {
+                        "Назначить глобальный бинд для этого устройства"
+                    };
+                    let b_resp = ui.interact(bind_r, ui.id().with(("out-bind", idx)), Sense::click()).on_hover_text(tip);
+                    let b_hov = ui.ctx().animate_bool_with_time(b_resp.id.with("hov"), b_resp.hovered(), 0.10);
+                    let a = accent();
+                    let (bfill, bstroke, bcol) = if capturing {
+                        (rgba(a.r(), a.g(), a.b(), 44), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 200)), fg())
+                    } else if conflict {
+                        (rgba(red.r(), red.g(), red.b(), 36), Stroke::new(1.0_f32, rgba(red.r(), red.g(), red.b(), 170)), red)
+                    } else if bind.is_some() {
+                        (rgba(255, 255, 255, (18.0 + 18.0 * b_hov) as u8), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 110)), fg())
+                    } else {
+                        (rgba(255, 255, 255, (8.0 + 16.0 * b_hov) as u8), Stroke::NONE, mix(dim(), fg(), b_hov))
+                    };
+                    p.rect_filled(bind_r, Rounding::same(7.0), bfill);
+                    if bstroke != Stroke::NONE {
+                        p.rect_stroke(bind_r, Rounding::same(7.0), bstroke);
+                    }
+                    p.text(bind_r.center(), Align2::CENTER_CENTER, bind_label, semi(10.5), bcol);
+                    if b_resp.clicked() {
+                        start_bind = Some(if capturing { String::new() } else { dev.id.clone() });
+                    }
+                }
+            });
+            if let Some(id) = switch_to {
+                self.switch_audio_output(&id);
+            }
+            if let Some(id) = start_bind {
+                self.audio_bind_hint = None;
+                self.audio_bind_target = if id.is_empty() { None } else { Some(id) };
+            }
+        }
+
+        // ── нижняя карточка: микшер программ
+        ui.add_space(gap);
+        let list = ui.available_rect_before_wrap();
+        let list = Rect::from_min_max(list.min, pos2(list.right(), (list.top() + 162.0).max(list.bottom())));
+        glass_chip(&p, list, R_CARD, 0.55);
+        p.text(pos2(list.left() + 14.0, list.top() + 16.0), Align2::LEFT_CENTER, "МИКШЕР ПРОГРАММ", semi(10.5), dim());
+        let inner = Rect::from_min_max(pos2(list.left() + 10.0, list.top() + 28.0), pos2(list.right() - 10.0, list.bottom() - 8.0));
         if self.mixer.is_empty() {
-            empty_at(&p, list.center() + vec2(0.0, 10.0), "\u{E767}", "Тишина", "Сейчас ни одна программа не выводит звук");
+            empty_at(&p, inner.center(), "\u{E767}", "Тишина", "Сейчас ни одна программа не выводит звук");
             return;
         }
         let (mut set, mut mute): (Option<(usize, f32)>, Option<usize>) = (None, None);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        egui::ScrollArea::vertical().id_salt("audio-mixer").auto_shrink([false, false]).show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mix_ctx = ui.ctx().clone();
             let mix_paths: Vec<String> = self.mixer.iter().map(|a| a.path.clone()).collect();
             let mix_icons: Vec<_> = mix_paths.iter().map(|p| self.request_icon(&mix_ctx, p)).collect();
             for i in 0..self.mixer.len() {
                 let app = &self.mixer[i];
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 38.0), Sense::hover());
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 36.0), Sense::hover());
                 let p = ui.painter();
                 if i > 0 {
                     p.line_segment([pos2(row.left() + 36.0, row.top()), pos2(row.right(), row.top())], Stroke::new(1.0_f32, rgba(255, 255, 255, 14)));
@@ -4424,11 +4651,11 @@ impl App {
                 if resp.clicked() {
                     mute = Some(i);
                 }
-                p.with_clip_rect(Rect::from_min_max(pos2(row.left() + 36.0, row.top()), pos2(row.left() + 166.0, row.bottom())))
+                p.with_clip_rect(Rect::from_min_max(pos2(row.left() + 36.0, row.top()), pos2(row.left() + 190.0, row.bottom())))
                     .text(pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, &app.name, semi(12.5), if app.active { fg() } else { dim() });
                 p.text(pos2(row.right() - 2.0, row.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", app.level * 100.0), FontId::proportional(11.5), dim());
                 let mut v = app.level;
-                let track = Rect::from_min_max(pos2(row.left() + 174.0, row.center().y - 6.0), pos2(row.right() - 44.0, row.center().y + 6.0));
+                let track = Rect::from_min_max(pos2(row.left() + 200.0, row.center().y - 6.0), pos2(row.right() - 44.0, row.center().y + 6.0));
                 let tone = if app.active { accent() } else { Color32::from_rgb(150, 150, 166) };
                 if slim_slider(ui, ui.id().with(("mix", &mix_paths[i])), track, &mut v, tone, app.muted) {
                     set = Some((i, v));
@@ -4439,7 +4666,6 @@ impl App {
             self.mixer[i].level = v;
             self.mixer_probe.reset();
             let path = self.mixer[i].path.clone();
-            // другой ползунок: неотправленный уровень прежней программы уходит сразу, а не теряется
             if let Some((old, ov)) = self.mix_push.1.take() {
                 if old != path {
                     sys::set_app_volume(&old, ov);
@@ -4447,7 +4673,6 @@ impl App {
             }
             self.mix_push.1 = Some((path, v));
         }
-        // отправку (не чаще раза в 40 мс, последнее значение при отпускании) делает pump
         if let Some(i) = mute {
             let on = !self.mixer[i].muted;
             sys::set_app_mute(&self.mixer[i].path, on);
@@ -5518,6 +5743,14 @@ impl App {
                     self.cfg.save();
                     self.lyrics_key.clear();
                     self.lyrics.clear();
+                }
+                if self.cfg.lyrics {
+                    div(ui);
+                    let mut pill_ly = !self.cfg.no_pill_lyrics;
+                    if switch_row(ui, &mut pill_ly, "Караоке в пилюле", "слова трека бегут и подсвечиваются") {
+                        self.cfg.no_pill_lyrics = !pill_ly;
+                        self.cfg.save();
+                    }
                 }
                 div(ui);
                 let mirror_hint = if !self.cfg.mirror {
@@ -7055,8 +7288,13 @@ impl eframe::App for App {
             }
         });
 
+        if self.mode != Mode::Panel || self.tab != Tab::Sound {
+            self.audio_bind_target = None;
+            self.audio_bind_hint = None;
+        }
         // частота перерисовки: быстро только когда есть на что смотреть
         let playing = self.media_now.as_ref().is_some_and(|m| m.playing);
+        let karaoke_live = self.mode == Mode::Pill && playing && !self.hover_was && self.cfg.lyrics && !self.cfg.no_pill_lyrics && !self.lyrics.is_empty();
         let transition = shape_anim || !self.reach.settled() || !self.lean_s.settled() || !self.jelly.settled() || self.toast.is_some() || mode_t < 1.0
             || !self.bub_timer.settled() || !self.bub_call.settled() || !self.bub_clip.settled() || !self.bub_dl.settled();
         // только фоновые украшения: пилюля «дышит» под звук, эквалайзер, капли, отблеск — никто её не трогает
@@ -7083,6 +7321,9 @@ impl eframe::App for App {
         } else if animating || self.shot.is_some() {
             // переходы — до ~120 кадров (без вертикальной синхронизации ZERO означало бы «без предела»)
             FAST_FRAME
+        } else if karaoke_live {
+            // плавный бегущий край караоке в пилюле (~50 кадров)
+            Duration::from_millis(20)
         } else if self.mode != Mode::Pill || playing {
             // открытая панель без анимаций: наведение и щелчки egui перерисует сам по событиям мыши,
             // а живому содержимому (ход трека, часы, графики) хватает 30 кадров
@@ -7367,7 +7608,7 @@ impl App {
             }
             Tab::Control => 296.0,
             Tab::Pult => self.pult_height(),
-            Tab::Sound => 340.0,
+            Tab::Sound => 428.0,
             Tab::Music => 396.0,
             Tab::Weather if self.weather.as_ref().is_some_and(|w| w.hours.len() >= 4) => 408.0 + 74.0 + self.weather_tips_h(),
             Tab::Weather if self.weather.is_some() => 302.0 + 74.0 + self.weather_tips_h(),
@@ -7377,7 +7618,7 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => 642.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 },
+            Tab::Settings => 642.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 } + if self.cfg.lyrics { 32.0 } else { 0.0 },
         }
     }
 
@@ -7605,6 +7846,32 @@ impl App {
         if moved {
             self.spot = Some(at);
             self.drag_snap = (snapped.x.is_some() || snapped.y.is_some()).then_some(snapped);
+        }
+    }
+
+    fn reload_audio_hotkeys(&self) {
+        let binds = self.cfg.audio_binds.iter().map(|b| (b.id.clone(), b.mods, b.vk)).collect();
+        self.audio_hk.reload(binds);
+    }
+
+    fn switch_audio_output(&mut self, device_id: &str) {
+        let fallback_name = self.audio_outs.iter().find(|d| d.id == device_id).map(|d| sys::short_audio_name(&d.name))
+            .or_else(|| self.cfg.audio_binds.iter().find(|b| b.id == device_id).map(|b| b.name.clone()))
+            .unwrap_or_else(|| "Устройство вывода".into());
+        match sys::set_default_audio_output(device_id) {
+            Ok(()) => {
+                self.vu = None; // эквалайзер сразу переподключится к новому выводу
+                self.vol = sys::volume();
+                self.mic = sys::mic_muted();
+                for d in &mut self.audio_outs {
+                    d.active = d.id == device_id;
+                }
+                self.audio_outs_probe.reset();
+                self.show_toast("\u{E767}", [0x30, 0xD1, 0x58], &format!("Вывод: {fallback_name}"), "", 2, true);
+            }
+            Err(err) => {
+                self.show_toast("\u{E783}", [0xFF, 0x6B, 0x6B], &fallback_name, &err, 3, false);
+            }
         }
     }
 
@@ -7932,6 +8199,77 @@ const MATCH_ACCEPT: Duration = Duration::from_secs(20);
 const GAME_RECAP: Duration = Duration::from_secs(10 * 60);
 /// В пилюле итог висит короче — 3 минуты: дальше он только мешает.
 const GAME_RECAP_PILL: Duration = Duration::from_secs(3 * 60);
+
+/// Текущая строка синхронизированного текста (текст, доля пропетого 0…1, появление строки 0…1).
+fn current_lyric_line(lyrics: &[(f64, String)], at: f64) -> Option<(String, f32, f32)> {
+    let idx = lyrics.iter().rposition(|l| l.0 <= at)?;
+    let (start, ref raw) = lyrics[idx];
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let next_start = lyrics.get(idx + 1).map_or(start + 6.0, |n| n.0);
+    // Слишком длинный проигрыш между строками ограничиваем, чтобы подсветка не ползла минуту
+    let dur = (next_start - start).clamp(0.8, 12.0);
+    let progress = ((at - start) / dur).clamp(0.0, 1.0) as f32;
+    let fresh = ((at - start) / 0.28).clamp(0.0, 1.0) as f32;
+    Some((text.to_string(), progress, fresh))
+}
+
+/// Рисует караоке-строку: приглушённый текст + яркая бегущая подсветка слева направо
+/// и плавная автопрокрутка, если фраза шире отведённой области.
+fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, progress: f32, alpha: f32, y_off: f32, _align: Align2) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 {
+        return;
+    }
+    let dim_c = rgba(255, 255, 255, (108.0 * a) as u8);
+    let lit_c = rgba(fg().r(), fg().g(), fg().b(), (255.0 * a) as u8);
+    let g_dim = p.layout_no_wrap(text.to_string(), font.clone(), dim_c);
+    let g_lit = p.layout_no_wrap(text.to_string(), font, lit_c);
+    let full_w = g_dim.size().x;
+    let text_h = g_dim.size().y;
+    let over = (full_w - area.width()).max(0.0);
+    // Держим границу подсветки ближе к центру области, когда строка длинная
+    let shift = if over > 0.0 {
+        (full_w * progress - area.width() * 0.45).clamp(0.0, over)
+    } else {
+        0.0
+    };
+    let tx = area.left() - shift;
+    let ty = area.center().y - text_h / 2.0 + y_off;
+    p.with_clip_rect(area).galley(pos2(tx, ty), g_dim, dim_c);
+    let lit_right = (tx + full_w * progress.clamp(0.0, 1.0)).min(area.right());
+    if lit_right > area.left() {
+        let lit_clip = Rect::from_min_max(area.min, pos2(lit_right, area.bottom()));
+        p.with_clip_rect(lit_clip).galley(pos2(tx, ty), g_lit, lit_c);
+    }
+}
+
+#[cfg(test)]
+mod karaoke_tests {
+    use super::current_lyric_line;
+
+    #[test]
+    fn picks_line_and_computes_progress() {
+        let lrc = vec![
+            (2.0, "Первая строка".into()),
+            (6.0, "Вторая строка".into()),
+            (30.0, "   ".into()),
+            (34.0, "Финал".into()),
+        ];
+        assert!(current_lyric_line(&lrc, 1.0).is_none());
+        let (t, p, f) = current_lyric_line(&lrc, 4.0).unwrap();
+        assert_eq!(t, "Первая строка");
+        assert!((p - 0.5).abs() < 0.01);
+        assert_eq!(f, 1.0);
+        // Длинный проигрыш между 6.0 и 30.0 ограничен 12 с -> на 12.0 уже 0.5
+        let (_, p2, _) = current_lyric_line(&lrc, 12.0).unwrap();
+        assert!((p2 - 0.5).abs() < 0.01);
+        // Пустая строка-пауза не показывается
+        assert!(current_lyric_line(&lrc, 31.0).is_none());
+    }
+}
 
 /// Короткий итог игры для пилюли: «CS2 окончена · 9 мин · потери 8% · до 890 мс» (без сети — без хвоста).
 fn game_pill_text(title: &str, secs: u64, net_note: Option<&str>) -> String {

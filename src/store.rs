@@ -25,6 +25,12 @@ pub struct Settings {
     /// показывать текст песен (название трека уходит на lrclib.net)
     #[serde(default)]
     pub lyrics: bool,
+    /// выключить караоке-строку текста песен в пилюле
+    #[serde(default)]
+    pub no_pill_lyrics: bool,
+    /// горячие клавиши переключения конкретного устройства вывода звука (наушники / колонки)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_binds: Vec<AudioBind>,
     /// закреплённые приложения на сводке
     #[serde(default)]
     pub apps: Vec<PinnedApp>,
@@ -114,6 +120,15 @@ pub struct Spot {
 pub struct PinnedApp {
     pub name: String,
     pub path: String,
+}
+
+/// Горячая клавиша для точного переключения вывода звука на выбранное устройство.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct AudioBind {
+    pub id: String,
+    pub name: String,
+    pub mods: u32,
+    pub vk: u32,
 }
 
 /// Подмена каталога данных (для тестов).

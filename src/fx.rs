@@ -230,16 +230,22 @@ void main() {
         vec3 adaptTint = mix(u_tint * 1.35 + 0.015, u_tint * 0.95 + 0.005, rel.y);
         col = mix(col, adaptTint, u_dim);
     } else {
-        // чистый матово-чёрный корпус чёлки / обсидиановое стекло без «пятнистых» бликов
-        col = mix(u_tint * 1.25 + vec3(0.016, 0.017, 0.020), u_tint * 0.92 + vec3(0.006, 0.007, 0.009), rel.y);
+        // спокойное дымчатое обсидиановое стекло без «пятен» и подушечного купола
+        vec3 top = u_tint * 1.48 + vec3(0.022, 0.024, 0.028);
+        vec3 bot = u_tint * 0.88 + vec3(0.005, 0.006, 0.008);
+        col = mix(top, bot, rel.y);
+        float topEdge = exp(-rel.y * 14.0) * edgeMask;
+        float botEdge = exp(-(1.0 - rel.y) * 18.0);
+        col += vec3(0.86, 0.90, 1.0) * 0.022 * topEdge;
+        col += vec3(0.75, 0.82, 0.96) * 0.012 * botEdge;
     }
 
     // бритвенно тонкий внутренний отблеск только у самой фаски + точная hairline-кромка
     float t2 = t * t;
     float t4 = t2 * t2;
-    col += mix(vec3(0.92, 0.95, 1.0), u_glow.rgb, u_glow.a * 0.5) * 0.045 * t4 * (0.45 + 0.55 * toward) * edgeMask;
+    col += mix(vec3(0.92, 0.95, 1.0), u_glow.rgb, u_glow.a * 0.5) * 0.052 * t4 * (0.45 + 0.55 * toward) * edgeMask;
     float rimLine = smoothstep(1.15, 0.0, -d) * edgeMask;
-    float rimSpec = u_rim * 0.55 + 0.14 * spow(toward, 1.6) + 0.08 * (away * away);
+    float rimSpec = u_rim * 0.62 + 0.16 * spow(toward, 1.6) + 0.09 * (away * away);
     col += vec3(0.92, 0.95, 1.0) * rimLine * rimSpec;
     col += u_glow.rgb * u_glow.a * spow(t, 4.2) * 0.20 * edgeMask;
 

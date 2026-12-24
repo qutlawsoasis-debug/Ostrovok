@@ -1282,6 +1282,319 @@ pub fn audio_devices_sig() -> Option<u64> {
     }
 }
 
+/// Активное устройство вывода звука Windows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AudioOut {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// Короткое понятное имя устройства (убирает длинную приписку драйвера в конце, если она есть).
+pub fn short_audio_name(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.ends_with(')') {
+        if let Some((head, _)) = trimmed.split_once(" (") {
+            if !head.trim().is_empty() && head.chars().count() >= 3 {
+                return head.trim().to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Все активные устройства вывода звука (наушники, колонки, мониторы) с признаком текущего.
+pub fn audio_outputs() -> Vec<AudioOut> {
+    use windows::core::GUID;
+    use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    const PKEY_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(enumerator): Result<IMMDeviceEnumerator, _> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return out;
+        };
+        let default_id = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|d| {
+            let p = d.GetId().ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s
+        });
+        let Ok(list) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
+        let count = list.GetCount().unwrap_or(0);
+        for i in 0..count {
+            let Ok(dev) = list.Item(i) else { continue };
+            let Ok(id_pw) = dev.GetId() else { continue };
+            let id = id_pw.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id_pw.0 as *const _));
+            if id.is_empty() {
+                continue;
+            }
+            let mut name = String::new();
+            if let Ok(store) = dev.OpenPropertyStore(STGM_READ) {
+                if let Ok(val) = store.GetValue(&PKEY_FRIENDLY_NAME) {
+                    name = val.to_string();
+                }
+            }
+            if name.trim().is_empty() {
+                name = id.clone();
+            }
+            let active = default_id.as_deref() == Some(id.as_str());
+            out.push(AudioOut { id, name, active });
+        }
+    }
+    out.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
+/// Точно переключает устройство вывода звука по умолчанию по его Windows endpoint ID
+/// для всех ролей (eConsole — игры/система, eMultimedia — музыка, eCommunications — Discord/звонки).
+pub fn set_default_audio_output(device_id: &str) -> Result<(), String> {
+    use core::ffi::c_void;
+    use windows::core::{GUID, HRESULT};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+
+    // Короткая проверка, что переданный ID вообще похож на endpoint ID
+    if device_id.trim().is_empty() {
+        return Err("устройство не указано".into());
+    }
+    // Проверяем, что устройство сейчас активно — иначе не дёргаем PolicyConfig вслепую
+    if !audio_outputs().iter().any(|d| d.id == device_id) {
+        return Err("устройство сейчас отключено".into());
+    }
+
+    #[repr(C)]
+    struct PolicyConfigVtbl {
+        // IUnknown (0..2)
+        query_interface: usize,
+        add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        // IPolicyConfig (3..12)
+        _slots: [usize; 10],
+        // slot 13: SetDefaultEndpoint(PCWSTR wszDeviceId, ERole role)
+        set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, u32) -> HRESULT,
+    }
+
+    #[repr(C)]
+    struct PolicyConfigObj {
+        vtbl: *const PolicyConfigVtbl,
+    }
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let obj: windows::core::IUnknown = CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL).map_err(|_| "Windows не дала сменить вывод звука".to_string())?;
+        let mut raw: *mut c_void = std::ptr::null_mut();
+        let hr = (windows::core::Interface::vtable(&obj).QueryInterface)(windows::core::Interface::as_raw(&obj), &IID_POLICY_CONFIG, &mut raw);
+        if hr.is_err() || raw.is_null() {
+            return Err("интерфейс переключения звука недоступен".into());
+        }
+        let pc = raw as *mut PolicyConfigObj;
+        let vtbl = (*pc).vtbl;
+        let id_w = HSTRING::from(device_id);
+        let mut err: Option<HRESULT> = None;
+        for role in 0u32..=2 {
+            let r = ((*vtbl).set_default_endpoint)(raw, PCWSTR(id_w.as_ptr()), role);
+            if r.is_err() {
+                err = Some(r);
+            }
+        }
+        ((*vtbl).release)(raw);
+        match err {
+            Some(e) => Err(format!("не удалось переключить ({:#x})", e.0)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Человекочитаемое название горячей клавиши (Ctrl + Alt + 1, F9, Alt + Shift + H).
+pub fn format_hotkey(mods: u32, vk: u32) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if mods & 2 != 0 {
+        parts.push("Ctrl".into());
+    }
+    if mods & 1 != 0 {
+        parts.push("Alt".into());
+    }
+    if mods & 4 != 0 {
+        parts.push("Shift".into());
+    }
+    if mods & 8 != 0 {
+        parts.push("Win".into());
+    }
+    let key = match vk {
+        0x30..=0x39 | 0x41..=0x5A => (vk as u8 as char).to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0x60..=0x69 => format!("Num{}", vk - 0x60),
+        0x20 => "Space".into(),
+        0x2D => "Ins".into(),
+        0x24 => "Home".into(),
+        0x23 => "End".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0xC0 => "`".into(),
+        0xBD => "-".into(),
+        0xBB => "=".into(),
+        0xDB => "[".into(),
+        0xDD => "]".into(),
+        0xDC => "\\".into(),
+        0xBA => ";".into(),
+        0xDE => "'".into(),
+        0xBC => ",".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        _ => format!("0x{vk:X}"),
+    };
+    parts.push(key);
+    parts.join(" + ")
+}
+
+/// Перевод клавиши egui в Win32 virtual-key code для RegisterHotKey.
+pub fn egui_key_to_vk(key: eframe::egui::Key) -> Option<u32> {
+    use eframe::egui::Key;
+    Some(match key {
+        Key::A => 0x41, Key::B => 0x42, Key::C => 0x43, Key::D => 0x44, Key::E => 0x45,
+        Key::F => 0x46, Key::G => 0x47, Key::H => 0x48, Key::I => 0x49, Key::J => 0x4A,
+        Key::K => 0x4B, Key::L => 0x4C, Key::M => 0x4D, Key::N => 0x4E, Key::O => 0x4F,
+        Key::P => 0x50, Key::Q => 0x51, Key::R => 0x52, Key::S => 0x53, Key::T => 0x54,
+        Key::U => 0x55, Key::V => 0x56, Key::W => 0x57, Key::X => 0x58, Key::Y => 0x59,
+        Key::Z => 0x5A,
+        Key::Num0 => 0x30, Key::Num1 => 0x31, Key::Num2 => 0x32, Key::Num3 => 0x33, Key::Num4 => 0x34,
+        Key::Num5 => 0x35, Key::Num6 => 0x36, Key::Num7 => 0x37, Key::Num8 => 0x38, Key::Num9 => 0x39,
+        Key::F1 => 0x70, Key::F2 => 0x71, Key::F3 => 0x72, Key::F4 => 0x73, Key::F5 => 0x74,
+        Key::F6 => 0x75, Key::F7 => 0x76, Key::F8 => 0x77, Key::F9 => 0x78, Key::F10 => 0x79,
+        Key::F11 => 0x7A, Key::F12 => 0x7B, Key::F13 => 0x7C, Key::F14 => 0x7D, Key::F15 => 0x7E,
+        Key::F16 => 0x7F, Key::F17 => 0x80, Key::F18 => 0x81, Key::F19 => 0x82, Key::F20 => 0x83,
+        Key::Space => 0x20, Key::Insert => 0x2D, Key::Home => 0x24, Key::End => 0x23,
+        Key::PageUp => 0x21, Key::PageDown => 0x22,
+        Key::ArrowLeft => 0x25, Key::ArrowUp => 0x26, Key::ArrowRight => 0x27, Key::ArrowDown => 0x28,
+        Key::Backtick => 0xC0, Key::Minus => 0xBD, Key::Equals => 0xBB,
+        Key::OpenBracket => 0xDB, Key::CloseBracket => 0xDD, Key::Backslash => 0xDC,
+        Key::Semicolon => 0xBA, Key::Quote => 0xDE, Key::Comma => 0xBC, Key::Period => 0xBE, Key::Slash => 0xBF,
+        _ => return None,
+    })
+}
+
+/// Является ли комбинация функциональной клавишей F1–F20 (её можно биндить без модификаторов).
+pub fn is_fn_vk(vk: u32) -> bool {
+    (0x70..=0x87).contains(&vk)
+}
+
+/// Фоновый поток глобальных горячих клавиш для точного переключения вывода звука (с живой перезагрузкой).
+pub struct AudioHotkeys {
+    tid: u32,
+    next_binds: Arc<std::sync::Mutex<Vec<(String, u32, u32)>>>,
+    failed: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl AudioHotkeys {
+    pub fn reload(&self, binds: Vec<(String, u32, u32)>) {
+        if let Ok(mut b) = self.next_binds.lock() {
+            *b = binds;
+        }
+        if self.tid != 0 {
+            unsafe {
+                use windows::Win32::Foundation::{LPARAM, WPARAM};
+                let _ = PostThreadMessageW(self.tid, WM_USER + 1, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn failed(&self) -> Vec<String> {
+        self.failed.lock().map(|f| f.clone()).unwrap_or_default()
+    }
+}
+
+pub fn spawn_audio_hotkeys(
+    initial: Vec<(String, u32, u32)>,
+    on_switch: impl Fn(String) + Send + 'static,
+) -> AudioHotkeys {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{UnregisterHotKey, HOT_KEY_MODIFIERS};
+    let next_binds = Arc::new(std::sync::Mutex::new(initial));
+    let failed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (nb_t, fail_t) = (next_binds.clone(), failed.clone());
+    let (tid_tx, tid_rx) = mpsc::channel();
+    std::thread::spawn(move || unsafe {
+        let mut msg = MSG::default();
+        // Force creation of the thread message queue before sending tid
+        let _ = PeekMessageW(&mut msg, HWND::default(), WM_USER, WM_USER, PM_NOREMOVE);
+        let _ = tid_tx.send(GetCurrentThreadId());
+
+        let mut registered: Vec<(i32, String)> = Vec::new();
+        let apply = |registered: &mut Vec<(i32, String)>, list: &[(String, u32, u32)]| {
+            for (id, _) in registered.drain(..) {
+                let _ = UnregisterHotKey(HWND::default(), id);
+            }
+            let mut bad = Vec::new();
+            for (idx, (dev_id, mods, vk)) in list.iter().enumerate() {
+                let id = 200 + idx as i32;
+                let ok = RegisterHotKey(HWND::default(), id, HOT_KEY_MODIFIERS(*mods) | MOD_NOREPEAT, *vk).is_ok();
+                if ok {
+                    registered.push((id, dev_id.clone()));
+                } else {
+                    bad.push(dev_id.clone());
+                }
+            }
+            if let Ok(mut f) = fail_t.lock() {
+                *f = bad;
+            }
+        };
+        let cur = nb_t.lock().map(|b| b.clone()).unwrap_or_default();
+        apply(&mut registered, &cur);
+
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if msg.message == WM_HOTKEY {
+                let hit = msg.wParam.0 as i32;
+                if let Some((_, dev_id)) = registered.iter().find(|(id, _)| *id == hit) {
+                    on_switch(dev_id.clone());
+                }
+            } else if msg.message == WM_USER + 1 {
+                let list = nb_t.lock().map(|b| b.clone()).unwrap_or_default();
+                apply(&mut registered, &list);
+            }
+        }
+    });
+    let tid = tid_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(0);
+    AudioHotkeys { tid, next_binds, failed }
+}
+
+#[cfg(test)]
+mod audio_bind_tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_format_and_short_name() {
+        assert_eq!(format_hotkey(2 | 1, 0x31), "Ctrl + Alt + 1");
+        assert_eq!(format_hotkey(0, 0x78), "F9");
+        assert_eq!(format_hotkey(2 | 4, 0x48), "Ctrl + Shift + H");
+        assert_eq!(short_audio_name("Динамики (Realtek(R) Audio)"), "Динамики");
+        assert_eq!(short_audio_name("Headphones (HyperX Cloud II Wireless)"), "Headphones");
+        assert_eq!(short_audio_name("USB Audio"), "USB Audio");
+        assert!(is_fn_vk(0x70) && is_fn_vk(0x7B) && !is_fn_vk(0x41));
+    }
+
+    #[test]
+    #[ignore]
+    fn audio_outputs_live() {
+        for d in audio_outputs() {
+            println!("{} | active={} | {}", d.name, d.active, d.id);
+        }
+    }
+}
+
 /// Сколько в корзине: число объектов и размер в байтах.
 pub fn recycle_bin() -> (i64, i64) {
     use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
