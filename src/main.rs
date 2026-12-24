@@ -818,6 +818,7 @@ struct App {
     spot: Option<[f32; 2]>,
     /// идёт нажатие на остров: где нажали, откуда поле, тронулось ли
     drag: Option<([f32; 2], [f32; 2], bool)>,
+    drag_snap: Option<place::SnapResult>,
     /// перетаскивание только что кончилось — щелчок в этом кадре не считается
     drag_eat: bool,
     drag_eat_until: Option<Instant>,
@@ -1127,6 +1128,7 @@ impl App {
             fs_since: Instant::now(),
             spot: spot0,
             drag: None,
+            drag_snap: None,
             drag_eat: false,
             drag_eat_until: None,
             fs_now: false,
@@ -3200,15 +3202,7 @@ impl App {
             let c = pos2(r.left() + 26.0, r.center().y);
             let shown = ui.ctx().animate_value_with_time(resp.id.with("v"), frac.clamp(0.0, 1.0), 0.45);
             let color = if shown > 0.9 { Color32::from_rgb(0xE8, 0x6B, 0x6B) } else if k == 0 { data2() } else { accent() };
-            p.circle_stroke(c, 12.5, Stroke::new(3.0_f32, rgba(255, 255, 255, 24)));
-            let steps = (shown * 36.0).ceil().max(1.0) as usize;
-            let arc: Vec<Pos2> = (0..=steps)
-                .map(|s| {
-                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * shown * s as f32 / steps as f32;
-                    c + vec2(a.cos(), a.sin()) * 12.5
-                })
-                .collect();
-            p.add(egui::Shape::line(arc, Stroke::new(3.0_f32, color)));
+            ring(&p, c, 12.5, 3.0, shown, color);
             p.text(pos2(r.left() + 48.0, r.center().y - 8.0), Align2::LEFT_CENTER, name, semi(12.0), fg());
             p.text(pos2(r.left() + 48.0, r.center().y + 9.0), Align2::LEFT_CENTER, value, FontId::proportional(11.5), dim());
             if resp.clicked() {
@@ -5575,7 +5569,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
                 let p = ui.painter();
                 p.text(pos2(r.left(), r.top() + 12.0), Align2::LEFT_CENTER, "Позиция острова", semi(12.5), fg());
-                let hint = if moved { "сдвинут · или двойной клик по ручке" } else { "по центру · можно перетащить мышью" };
+                let hint = if moved { "сдвинут · двойной клик по ручке — в центр" } else { "по центру · Shift отключает магнит" };
                 p.text(pos2(r.left(), r.top() + 27.0), Align2::LEFT_CENTER, fit_text(p, hint, FontId::proportional(10.5), (r.width() - 82.0).max(60.0)), FontId::proportional(10.5), dim());
                 let br = Rect::from_min_max(pos2(r.right() - 70.0, r.center().y - 11.5), pos2(r.right(), r.center().y + 11.5));
                 let mut b_ui = ui.new_child(egui::UiBuilder::new().max_rect(br));
@@ -6954,7 +6948,13 @@ impl eframe::App for App {
                     // ручка сверху по центру: тянуть — двигать остров, двойной щелчок — на место
                     let grip = Rect::from_center_size(pos2(rect.center().x, rect.top() + 6.0), vec2(56.0, 12.0));
                     let g = ui.interact(grip, Id::new("grip"), Sense::click());
-                    let col = if g.hovered() || self.drag.is_some() { Color32::from_white_alpha(120) } else { Color32::from_white_alpha(46) };
+                    let col = if let Some(sr) = self.drag_snap.filter(|_| self.drag.is_some_and(|d| d.2)) {
+                        if sr.x == Some(place::SnapX::Center) || sr.y == Some(place::SnapY::Top) { accent() } else { Color32::from_white_alpha(150) }
+                    } else if g.hovered() || self.drag.is_some() {
+                        Color32::from_white_alpha(120)
+                    } else {
+                        Color32::from_white_alpha(46)
+                    };
                     ui.painter().rect_filled(Rect::from_center_size(grip.center(), vec2(36.0, 4.0)), 2.0, col);
                     if self.drag_eat {
                     } else if g.double_clicked() {
@@ -6974,6 +6974,37 @@ impl eframe::App for App {
                     child.set_clip_rect(rect.shrink(2.0));
                     child.set_opacity(mode_t);
                     self.ui_palette(&mut child);
+                }
+            }
+            // визуальная подсветка активного магнита (верх/низ/центр/лево/право) при перетаскивании
+            if let Some(sr) = self.drag_snap.filter(|_| self.drag.is_some_and(|d| d.2)) {
+                let p = ui.painter();
+                let a = accent();
+                let stroke = Stroke::new(2.0_f32, rgba(a.r(), a.g(), a.b(), 230));
+                let pad = radius.min(rect.width() * 0.28).min(rect.height() * 0.4);
+                if sr.y == Some(place::SnapY::Top) {
+                    p.line_segment([pos2(rect.left() + pad, rect.top() + 0.5), pos2(rect.right() - pad, rect.top() + 0.5)], stroke);
+                }
+                if sr.y == Some(place::SnapY::Bottom) {
+                    p.line_segment([pos2(rect.left() + pad, rect.bottom() - 0.5), pos2(rect.right() - pad, rect.bottom() - 0.5)], stroke);
+                }
+                if sr.x == Some(place::SnapX::Left) {
+                    p.line_segment([pos2(rect.left() + 0.5, rect.top() + pad), pos2(rect.left() + 0.5, rect.bottom() - pad)], stroke);
+                }
+                if sr.x == Some(place::SnapX::Right) {
+                    p.line_segment([pos2(rect.right() - 0.5, rect.top() + pad), pos2(rect.right() - 0.5, rect.bottom() - pad)], stroke);
+                }
+                if sr.x == Some(place::SnapX::Center) {
+                    let cx = rect.center().x;
+                    p.line_segment([pos2(cx, rect.top() - 7.0), pos2(cx, rect.top() - 1.5)], Stroke::new(2.0_f32, rgba(a.r(), a.g(), a.b(), 220)));
+                    p.line_segment([pos2(cx, rect.bottom() + 1.5), pos2(cx, rect.bottom() + 7.0)], Stroke::new(2.0_f32, rgba(a.r(), a.g(), a.b(), 220)));
+                }
+                if let Some(lbl) = sr.label() {
+                    let tw = p.layout_no_wrap(lbl.to_string(), semi(10.5), fg()).size().x;
+                    let badge = Rect::from_center_size(pos2(rect.center().x, rect.bottom() + 16.0), vec2(tw + 14.0, 18.0));
+                    p.rect_filled(badge, Rounding::same(9.0), rgba(14, 15, 18, 225));
+                    p.rect_stroke(badge, Rounding::same(9.0), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 150)));
+                    p.text(badge.center(), Align2::CENTER_CENTER, lbl, semi(10.5), fg());
                 }
             }
         });
@@ -7469,32 +7500,48 @@ impl App {
         ((s[0] + WIN_W / 2.0 * ppp) as i32, (s[1] + (TOP + PILL_H / 2.0) * ppp) as i32)
     }
 
-    /// Каждый кадр: тянем за курсором (координаты экрана, не окна — окно само едет), при отпускании — магнит и сохранение.
+    /// Каждый кадр: тянем за курсором с живым магнитом к центру и краям экрана (Shift отключает привязку).
     fn drag_step(&mut self, ppp: f32) {
-        let Some((press, from, mut moved)) = self.drag else { return };
+        let Some((press, from, mut moved)) = self.drag else {
+            self.drag_snap = None;
+            return;
+        };
         if self.hidden {
             // остров спрятался посреди нажатия — бросаем, ничего не сохраняя
             self.drag = None;
+            self.drag_snap = None;
             return;
         }
         let (Some((x, y)), true) = (sys::cursor(), sys::left_button_down() || self.drag.is_some_and(|d| d.2)) else {
             // курсор недоступен или кнопку отпустили, не сдвинув, — просто бросаем
             self.drag = None;
+            self.drag_snap = None;
             return;
         };
         let cur = [x as f32, y as f32];
         if !moved && place::drag_started(press, cur, ppp) {
             moved = true;
         }
-        let at = [(from[0] + cur[0] - press[0]).round(), (from[1] + cur[1] - press[1]).round()];
+        let raw = [(from[0] + cur[0] - press[0]).round(), (from[1] + cur[1] - press[1]).round()];
+        let part = match self.mode {
+            Mode::Pill => Rect::from_min_size(pos2(WIN_W / 2.0 - self.size.x / 2.0, TOP), vec2(self.size.x.max(96.0), self.size.y.max(20.0))),
+            Mode::Panel => Rect::from_min_size(pos2(WIN_W / 2.0 - PANEL_W / 2.0, TOP), vec2(PANEL_W, self.panel_height())),
+            Mode::Palette => Rect::from_min_size(pos2(WIN_W / 2.0 - PANEL_W / 2.0, TOP), vec2(PANEL_W, 360.0)),
+        };
+        let mon = sys::monitor_at(x, y);
+        let work = sys::work_area_at(x, y);
+        let free = sys::shift_down();
+        let snapped = if free {
+            place::SnapResult { pos: raw, x: None, y: None }
+        } else {
+            place::snap_live(raw, part, WIN_W, ppp, mon, work)
+        };
+        let at = place::clamp_into(snapped.pos, part, ppp, mon);
         if !sys::left_button_down() {
             self.drag = None;
+            self.drag_snap = None;
             if moved {
                 self.drag_eat_until = Some(Instant::now() + Duration::from_millis(250));
-                let mon = sys::monitor_at(x, y);
-                let at = place::snap(at, WIN_W, ppp, mon);
-                let pill = Rect::from_center_size(pos2(WIN_W / 2.0, TOP + PILL_H / 2.0), vec2(PILL_H * 4.0, PILL_H));
-                let at = place::clamp_into(at, pill, ppp, mon);
                 if at == place::home(WIN_W, ppp, mon) && mon == sys::monitor_at(0, 0) {
                     self.spot_reset();
                 } else {
@@ -7511,6 +7558,7 @@ impl App {
         self.drag = Some((press, from, moved));
         if moved {
             self.spot = Some(at);
+            self.drag_snap = (snapped.x.is_some() || snapped.y.is_some()).then_some(snapped);
         }
     }
 
@@ -7518,6 +7566,7 @@ impl App {
     fn spot_reset(&mut self) {
         self.spot = None;
         self.drag = None;
+        self.drag_snap = None;
         if !self.cfg.spots.is_empty() {
             self.cfg.spots.clear();
             self.cfg.save();

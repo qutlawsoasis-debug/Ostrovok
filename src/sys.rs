@@ -2206,6 +2206,26 @@ pub fn monitor_at(x: i32, y: i32) -> [i32; 4] {
     }
 }
 
+/// Рабочая область монитора (без панели задач) в точке (x, y).
+pub fn work_area_at(x: i32, y: i32) -> [i32; 4] {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let r = mi.rcWork;
+            [r.left, r.top, r.right, r.bottom]
+        } else {
+            monitor_at(x, y)
+        }
+    }
+}
+
+/// Зажата ли клавиша Shift (временно выключает прилипание при перетаскивании).
+pub fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0 }
+}
+
 /// Позиция и размер окна одним вызовом (пиксели экрана), без смены порядка окон и фокуса.
 pub fn place_window(hwnd: isize, r: [i32; 4]) {
     unsafe {

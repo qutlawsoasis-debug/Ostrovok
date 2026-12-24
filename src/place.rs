@@ -5,8 +5,50 @@ use eframe::egui::{vec2, Rect, Vec2};
 
 /// Порог, после которого нажатие становится перетаскиванием (в точках экрана).
 pub const DRAG_START: f32 = 4.0;
-/// Радиус магнита к верхнему краю и к центру экрана.
-pub const SNAP: f32 = 24.0;
+/// Радиус магнита к краям и к центру экрана (в точках экрана).
+pub const SNAP: f32 = 28.0;
+/// Отступ от левого, правого и нижнего края экрана при прилипании.
+pub const EDGE_PAD: f32 = 12.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SnapX {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SnapY {
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SnapResult {
+    pub pos: [f32; 2],
+    pub x: Option<SnapX>,
+    pub y: Option<SnapY>,
+}
+
+impl SnapResult {
+    /// Короткая подпись активной привязки для подсказки при перетаскивании.
+    pub fn label(self) -> Option<&'static str> {
+        match (self.y, self.x) {
+            (Some(SnapY::Top), Some(SnapX::Center)) => Some("верх · центр"),
+            (Some(SnapY::Top), Some(SnapX::Left)) => Some("верх · слева"),
+            (Some(SnapY::Top), Some(SnapX::Right)) => Some("верх · справа"),
+            (Some(SnapY::Bottom), Some(SnapX::Center)) => Some("низ · центр"),
+            (Some(SnapY::Bottom), Some(SnapX::Left)) => Some("низ · слева"),
+            (Some(SnapY::Bottom), Some(SnapX::Right)) => Some("низ · справа"),
+            (Some(SnapY::Top), None) => Some("верх"),
+            (Some(SnapY::Bottom), None) => Some("низ"),
+            (None, Some(SnapX::Center)) => Some("центр"),
+            (None, Some(SnapX::Left)) => Some("слева"),
+            (None, Some(SnapX::Right)) => Some("справа"),
+            (None, None) => None,
+        }
+    }
+}
 
 /// Один шаг пружины размера. Возвращает новый размер, скорость и «пришла ли к цели».
 /// Около цели пружина останавливается ровно на цели, а не дрожит на долях пикселя.
@@ -45,7 +87,41 @@ pub fn clamp_into(base: [f32; 2], part: Rect, ppp: f32, mon: [i32; 4]) -> [f32; 
     [x.round(), y.round()]
 }
 
-/// Магнит при отпускании: поле шириной `field_w` точек прилипает к верху и к центру монитора.
+/// Живой магнит для видимой части `part` (в точках поля шириной `field_w`):
+/// прилипает к центру, левому и правому краям, верху монитора и низу рабочей области (над панелью задач).
+pub fn snap_live(base: [f32; 2], part: Rect, field_w: f32, ppp: f32, mon: [i32; 4], work: [i32; 4]) -> SnapResult {
+    let r = SNAP * ppp;
+    let pad = EDGE_PAD * ppp;
+    let x_targets = [
+        (SnapX::Left, mon[0] as f32 + pad - part.left() * ppp),
+        (SnapX::Center, (mon[0] + mon[2]) as f32 / 2.0 - field_w * ppp / 2.0),
+        (SnapX::Right, mon[2] as f32 - pad - part.right() * ppp),
+    ];
+    let y_targets = [
+        (SnapY::Top, mon[1] as f32),
+        (SnapY::Bottom, work[3] as f32 - pad - part.bottom() * ppp),
+    ];
+    let pick_x = x_targets
+        .into_iter()
+        .map(|(k, tx)| (k, tx, (base[0] - tx).abs()))
+        .filter(|(_, _, d)| *d <= r)
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    let pick_y = y_targets
+        .into_iter()
+        .map(|(k, ty)| (k, ty, (base[1] - ty).abs()))
+        .filter(|(_, _, d)| *d <= r)
+        .min_by(|a, b| a.2.total_cmp(&b.2));
+    SnapResult {
+        pos: [
+            pick_x.map_or(base[0], |(_, tx, _)| tx).round(),
+            pick_y.map_or(base[1], |(_, ty, _)| ty).round(),
+        ],
+        x: pick_x.map(|(k, _, _)| k),
+        y: pick_y.map(|(k, _, _)| k),
+    }
+}
+
+/// Магнит к верху и центру монитора (упрощённый вариант).
 pub fn snap(base: [f32; 2], field_w: f32, ppp: f32, mon: [i32; 4]) -> [f32; 2] {
     let r = SNAP * ppp;
     let center = (mon[0] + mon[2]) as f32 / 2.0 - field_w * ppp / 2.0;
@@ -124,6 +200,27 @@ mod tests {
         assert_eq!(snap([300.0, 200.0], 780.0, 1.0, mon), [300.0, 200.0]);
         // второй монитор справа
         assert_eq!(snap([1920.0 + 575.0, 10.0], 780.0, 1.0, [1920, 0, 3840, 1080]), [2490.0, 0.0]);
+    }
+
+    #[test]
+    fn snap_live_edges_center_and_work_bottom() {
+        let mon = [0, 0, 1920, 1080];
+        let work = [0, 0, 1920, 1032];
+        let pill = Rect::from_min_size(pos2(300.0, 6.0), vec2(180.0, 36.0));
+        // верх + центр
+        let c = snap_live([582.0, 18.0], pill, 780.0, 1.0, mon, work);
+        assert_eq!((c.pos, c.x, c.y), ([570.0, 0.0], Some(SnapX::Center), Some(SnapY::Top)));
+        assert_eq!(c.label(), Some("верх · центр"));
+        // левый край (отступ 12 px)
+        let l = snap_live([-280.0, 200.0], pill, 780.0, 1.0, mon, work);
+        assert_eq!((l.pos, l.x, l.y), ([-288.0, 200.0], Some(SnapX::Left), None));
+        // правый край (отступ 12 px)
+        let r = snap_live([1418.0, 200.0], pill, 780.0, 1.0, mon, work);
+        assert_eq!((r.pos, r.x, r.y), ([1428.0, 200.0], Some(SnapX::Right), None));
+        // нижний край над панелью задач (1032 - 12 - 42 = 978)
+        let b = snap_live([572.0, 968.0], pill, 780.0, 1.0, mon, work);
+        assert_eq!((b.pos, b.x, b.y), ([570.0, 978.0], Some(SnapX::Center), Some(SnapY::Bottom)));
+        assert_eq!(b.label(), Some("низ · центр"));
     }
 
     #[test]
