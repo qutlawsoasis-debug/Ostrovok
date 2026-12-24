@@ -31,6 +31,7 @@ const DEFAULT_BLUR: &str = "off";
 const TOP: f32 = 6.0;
 const PILL_H: f32 = 36.0;
 const PANEL_W: f32 = 700.0;
+const PANEL_R: f32 = 34.0;
 const ROW_H: f32 = 34.0;
 
 /// Основной цвет текста выбранной темы.
@@ -6588,7 +6589,7 @@ impl eframe::App for App {
             let top = (layout_v.top() - MARGIN).max(0.0);
             let cap = Rect::from_min_max(pos2(layout_v.left() - MARGIN, top), layout_v.max + vec2(MARGIN, MARGIN));
             let px = |v: f32| (v * ppp).round() as i32;
-            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { 22.0 }.min(layout_v.height() / 2.0);
+            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { PANEL_R }.min(layout_v.height() / 2.0);
             let key = [px(base.x + cap.left()), px(base.y + cap.top()), px(cap.width()), px(cap.height()), px(radius)];
             let due = key != self.lens_key || now.duration_since(self.lens_at) >= Duration::from_millis(700);
             // поток стекла молча пропускает неудачный снимок экрана — без таймаута стекло замерзало навсегда
@@ -6633,7 +6634,7 @@ impl eframe::App for App {
         if self.compat_win && !invisible {
             if let Some(hwnd) = hwnd {
                 let px = |v: f32| (v * ppp).round() as i32;
-                let radius = if self.mode == Mode::Pill { rect.height() / 2.0 } else { 22.0f32.min(rect.height() / 2.0) };
+                let radius = if self.mode == Mode::Pill { rect.height() / 2.0 } else { PANEL_R.min(rect.height() / 2.0) };
                 let mut shape = vec![[px(rect.left() - 1.0), px(rect.top() - 1.0), px(rect.right() + 1.0), px(rect.bottom() + 1.0), px(radius + 1.0)]];
                 for (r, ..) in &self.bubbles {
                     shape.push([px(r.left() - 1.0), px(r.top() - 1.0), px(r.right() + 1.0), px(r.bottom() + 1.0), px(r.height() / 2.0 + 1.0)]);
@@ -6718,7 +6719,7 @@ impl eframe::App for App {
             if invisible {
                 return;
             }
-            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { 22.0 }.min(rect.height() / 2.0);
+            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { PANEL_R }.min(rect.height() / 2.0);
             let to_cursor = d - (rect_v.center() - home);
             let light = if dist < 700.0 && to_cursor.length() > 1.0 { to_cursor.normalized() } else { vec2(-0.5, -0.86) };
             let body_dim = 255;
@@ -6765,18 +6766,24 @@ impl eframe::App for App {
                             // t — прозрачность из настроек, 0…1
                             let t = self.clearness() as f32 / 100.0;
                             match (self.lens_draw.is_some(), self.mode == Mode::Pill) {
-                                (true, true) => 0.62 - 0.45 * t,
-                                // открытая панель плотнее пилюли: на ней текст, он не должен теряться на фоне
-                                (true, false) => 0.95 - 0.15 * t,
-                                (false, true) => 1.0 - 0.45 * t,
-                                // без снимка фона размытия нет вовсе, поэтому панель плотная — чужой текст не просвечивает
-                                (false, false) => 0.985,
+                                (true, true) => 0.48 - 0.34 * t,
+                                // открытая панель: сохраняем читаемость на размытом фоне, но пропускаем живой цвет обоев
+                                (true, false) => (0.74 - 0.30 * t).clamp(0.40, 0.72),
+                                (false, true) => 0.96 - 0.38 * t,
+                                // без снимка фона размытия нет, поэтому плотный обсидиановый корпус без чужого текста
+                                (false, false) => 0.965,
                             }
                         },
                         glow,
-                        thick: (rect.width().min(rect.height()) / 2.0 * 0.92).clamp(1.5, 17.0),
+                        thick: if slim {
+                            1.5
+                        } else if self.mode == Mode::Pill {
+                            (rect.width().min(rect.height()) / 2.0 * 0.92).clamp(4.0, 16.0)
+                        } else {
+                            28.0
+                        },
                         sheen: self.sheen_at.elapsed().as_secs_f32() / 0.7,
-                        rim: if slim { 0.22 } else if self.mode == Mode::Pill { 0.07 } else { 0.20 },
+                        rim: if slim { 0.24 } else if self.mode == Mode::Pill { 0.14 } else { 0.18 },
                     };
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
@@ -9056,19 +9063,32 @@ fn glass_chip(p: &egui::Painter, r: Rect, radius: f32, k: f32) {
         let c = theme().fg;
         p.rect_filled(r, round, rgba(c[0], c[1], c[2], (a * 255.0) as u8));
         if k > 0.25 {
-            p.rect_stroke(r, round, Stroke::new(1.0_f32, rgba(255, 255, 255, ((0.08 * k).clamp(0.0, 0.16) * 255.0) as u8)));
+            p.rect_stroke(r, round, Stroke::new(1.0_f32, rgba(255, 255, 255, ((0.09 * k).clamp(0.0, 0.18) * 255.0) as u8)));
+            if r.width() > radius * 2.2 {
+                let pad = radius.min(r.width() * 0.28);
+                p.line_segment(
+                    [pos2(r.left() + pad, r.top() + 0.75), pos2(r.right() - pad, r.top() + 0.75)],
+                    Stroke::new(1.0_f32, rgba(255, 255, 255, (0.11 * k.min(1.0) * 255.0) as u8)),
+                );
+            }
         }
         return;
     }
-    let fill_a = (0.052 * k).clamp(0.0, 0.13);
+    let fill_a = (0.056 * k).clamp(0.0, 0.14);
     p.rect_filled(r, round, rgba(255, 255, 255, (fill_a * 255.0) as u8));
-    let stroke_a = (0.075 * (0.65 + 0.55 * k)).clamp(0.0, 0.19);
+    // деликатный направленный бордер: чуть ярче сверху-слева, мягче внизу
+    let stroke_a = (0.085 * (0.65 + 0.55 * k)).clamp(0.0, 0.21);
     p.rect_stroke(r, round, Stroke::new(1.0_f32, rgba(255, 255, 255, (stroke_a * 255.0) as u8)));
-    // тончайший верхний блик — даёт глубину без дешёвого градиентного пластика
-    if k > 0.35 && r.width() > radius * 2.5 {
-        let y = r.top() + 1.0;
-        let pad = radius.min(r.width() * 0.3);
-        p.line_segment([pos2(r.left() + pad, y), pos2(r.right() - pad, y)], Stroke::new(1.0_f32, rgba(255, 255, 255, (0.09 * k.min(1.1) * 255.0) as u8)));
+    if k > 0.30 && r.width() > radius * 2.2 {
+        let pad = radius.min(r.width() * 0.28);
+        p.line_segment(
+            [pos2(r.left() + pad, r.top() + 0.75), pos2(r.right() - pad, r.top() + 0.75)],
+            Stroke::new(1.0_f32, rgba(255, 255, 255, (0.14 * k.min(1.1) * 255.0) as u8)),
+        );
+        p.line_segment(
+            [pos2(r.left() + pad, r.bottom() - 0.75), pos2(r.right() - pad, r.bottom() - 0.75)],
+            Stroke::new(1.0_f32, rgba(255, 255, 255, (0.05 * k.min(1.1) * 255.0) as u8)),
+        );
     }
 }
 
