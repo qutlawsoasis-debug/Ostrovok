@@ -125,7 +125,7 @@ float sdSquircle(vec2 p, vec2 b, float r) {
 }
 
 // Форма чёлки MacBook / macOS Notch: ровный стык с верхним краем экрана, вогнутые «ушки» сверху
-// и мягкие нижние углы.
+// и мягкие нижние углы (C1-гладко на стыке ушка со стенкой — без внутренней перегородки и шва).
 float sdNotch(vec2 p, vec2 b, float r, float ear) {
     vec2 ap = vec2(abs(p.x), p.y);
     float rb = min(r, min(b.x, b.y * 1.4));
@@ -137,14 +137,15 @@ float sdNotch(vec2 p, vec2 b, float r, float ear) {
     float dTop = -b.y - p.y;
     float body = max(dBody, dTop);
     if (ear <= 0.5) return body;
-    vec2 earMin = vec2(b.x - 0.5, -b.y);
-    vec2 earMax = vec2(b.x + ear, -b.y + ear);
-    vec2 ec = (earMin + earMax) * 0.5;
-    vec2 eh = (earMax - earMin) * 0.5;
-    vec2 eq = abs(ap - ec) - eh;
-    float dEarBox = length(max(eq, vec2(0.0))) + min(max(eq.x, eq.y), 0.0);
-    float dCut = length(ap - vec2(b.x + ear, -b.y + ear)) - ear;
-    return min(body, max(dEarBox, -dCut));
+    vec2 c = vec2(b.x + ear, -b.y + ear);
+    if (p.y < c.y) {
+        if (ap.x <= c.x) {
+            return max(dTop, ear - length(ap - c));
+        }
+        float dTip = length(ap - vec2(c.x, -b.y));
+        return (p.y < -b.y) ? dTip : min(body, dTip);
+    }
+    return body;
 }
 
 // плавное объединение: рядом стоящие капли срастаются «шейкой»
@@ -423,5 +424,7 @@ mod tests {
         assert!(!FS.contains("normalize(vec2(map("));
         assert!(FS.contains("gLen > 1e-5"));
         assert!(FS.contains("uniform float u_compat;"));
+        assert!(!FS.contains("dEarBox"), "старая коробка ушка давала шов и вертикальную линию внутри угла");
+        assert!(!FS.contains("b.x - 0.5"));
     }
 }
