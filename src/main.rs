@@ -7062,7 +7062,7 @@ impl eframe::App for App {
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
                     if self.precipitation() == 1 && !slim {
-                        let strength = if self.mode == Mode::Pill { 1.0 } else { 0.42 };
+                        let strength = if self.mode == Mode::Pill { 1.0 } else { 0.82 };
                         rain_pass = Some((fx.clone(), params, strength));
                     }
                     ui.painter().add(egui::PaintCallback {
