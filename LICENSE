@@ -1,21 +1,82 @@
-MIT License
+Ostrovok — Proprietary / Source-Available License (All Rights Reserved)
 
-Copyright (c) 2026 qutlawsoasis-debug
+Copyright (c) 2026 qutlawsoasis-debug. All Rights Reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Viewing and Personal Use
+   You may view the source code in this repository and download official builds
+   from the official GitHub Releases page solely for personal, non-commercial use.
+   You may compile the source code locally solely to verify the build for your
+   own personal use.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Contributions via Pull Request Only
+   You may create a fork of this repository on GitHub solely for the purpose of
+   preparing and submitting a Pull Request (merge proposal) back to this official
+   repository. No change becomes part of Ostrovok unless it is reviewed, approved,
+   and merged by the copyright holder (qutlawsoasis-debug). By submitting a Pull
+   Request, you grant the copyright holder a perpetual, worldwide, royalty-free
+   license to use, modify, merge, publish, and distribute your contribution as
+   part of Ostrovok.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Restrictions
+   Except as expressly permitted above, or with the prior written permission of
+   the copyright holder, you may NOT:
+   - copy, modify, adapt, translate, or create derivative works of the Software;
+   - publish, mirror, redistribute, sublicense, sell, rent, or commercially exploit
+     the Software or any modified version of it (including public forks maintained
+     as standalone or modified products);
+   - remove or alter any copyright, attribution, or license notices.
+
+4. Third-Party Components
+   Ostrovok incorporates MIT-licensed techniques/code from Atoll, the Inter font
+   (SIL Open Font License 1.1), and Rust crates from crates.io. Those components
+   remain governed by their respective licenses as documented in NOTICE.md.
+
+5. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---
+
+Островок — проприетарная лицензия с открытым для просмотра кодом (Все права защищены)
+
+Copyright (c) 2026 qutlawsoasis-debug. Все права защищены.
+
+1. Просмотр и личное использование
+   Вы можете просматривать исходный код в этом репозитории и скачивать
+   официальные сборки со страницы GitHub Releases исключительно для личного
+   некоммерческого использования. Допускается локальная сборка исходного кода
+   исключительно для проверки перед личным использованием.
+
+2. Изменения только через Pull Request (слияние)
+   Создавать форк репозитория на GitHub разрешено только для подготовки и
+   отправки Pull Request (запроса на слияние) в этот официальный репозиторий.
+   Любые изменения принимаются только после проверки, одобрения и слияния
+   правообладателем (qutlawsoasis-debug). Отправляя Pull Request, вы передаёте
+   правообладателю бессрочное безвозмездное право использовать, изменять,
+   объединять и распространять ваши правки в составе «Островка».
+
+3. Запреты
+   Без предварительного письменного разрешения правообладателя запрещается:
+   - копировать, изменять, перерабатывать или создавать производные версии
+     программы;
+   - публиковать, перезаливать, распространять, сублицензировать, продавать или
+     коммерчески использовать программу или её изменённые версии (включая
+     публичные форки как отдельные или модифицированные продукты);
+   - удалять или изменять уведомления об авторских правах и лицензии.
+
+4. Сторонние компоненты
+   В «Островке» использованы фрагменты и подходы из проекта Atoll (лицензия MIT),
+   шрифт Inter (SIL Open Font License 1.1) и библиотеки Rust с crates.io. Они
+   регулируются своими собственными лицензиями — см. NOTICE.md.
+
+5. Отказ от гарантий
+   ПРОГРАММА ПРЕДОСТАВЛЯЕТСЯ «КАК ЕСТЬ», БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ, ЯВНЫХ ИЛИ
+   ПОДРАЗУМЕВАЕМЫХ. ПРАВООБЛАДАТЕЛЬ НЕ НЕСЁТ ОТВЕТСТВЕННОСТИ ЗА ЛЮБЫЕ ПРЕТЕНЗИИ,
+   УБЫТКИ ИЛИ ИНУЮ ОТВЕТСТВЕННОСТЬ, ВОЗНИКШИЕ В СВЯЗИ С ИСПОЛЬЗОВАНИЕМ ПРОГРАММЫ.
+
+Примечание: в случае расхождений между английской и русской версиями приоритет
+имеет английский текст.

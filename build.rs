@@ -11,10 +11,10 @@ fn main() {
         .set("ProductName", "Островок")
         .set("FileDescription", "Островок — панель-остров для Windows")
         .set("CompanyName", "qutlawsoasis-debug")
-        .set("LegalCopyright", "© 2026 qutlawsoasis-debug. Лицензия MIT")
+        .set("LegalCopyright", "© 2026 qutlawsoasis-debug. Все права защищены")
         .set("OriginalFilename", "Ostrovok.exe")
         .set("InternalName", "ostrovok")
-        .set("Comments", "Открытый исходный код: https://github.com/qutlawsoasis-debug/Ostrovok")
+        .set("Comments", "Исходный код: https://github.com/qutlawsoasis-debug/Ostrovok")
         // манифест — только латиницей: с кириллицей внутри Windows отказывается запускать программу (ошибка 14001)
         .set_manifest(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
