@@ -4,13 +4,11 @@
 
 **[Страница проекта →](https://qutlawsoasis-debug.github.io/Ostrovok/)** · **[Релизы →](https://github.com/qutlawsoasis-debug/Ostrovok/releases)**
 
-<p align="center"><img src="docs/home.png" alt="Раскрытая панель: сводка" width="760"></p>
+<p align="center"><img src="docs/home.png" alt="Раскрытая панель: сейчас" width="760"></p>
 
-<p align="center"><img src="docs/pill.png" alt="Пилюля" width="420"></p>
+<p align="center"><img src="docs/pill.png" alt="Пилюля с караоке и живым дождём" width="520"></p>
 
-<p align="center"><img src="docs/update.gif" alt="Остров обновляется в фоне" width="520"></p>
-
-> Часть скриншотов в `docs/` снята на более ранних версиях интерфейса — актуальный вид можно посмотреть в свежих релизах.
+<p align="center"><img src="docs/snow.png" alt="Панель со снегом и морозным инеем" width="760"></p>
 
 ## Что умеет сейчас
 
@@ -52,8 +50,9 @@
 
 | | |
 |---|---|
-| ![Погода](docs/weather.png) Погода по часам | ![Монитор](docs/system.png) Монитор: нагрузка, сеть, память |
-| ![Звук](docs/sound.png) Микшер и вывод звука | ![Уведомления](docs/inbox.png) Пропущенные уведомления |
+| ![Звук](docs/sound.png) Микшер и бинды вывода звука | ![Игра](docs/game.png) Пинг, джиттер и график сети |
+| ![Погода](docs/weather.png) Погода по часам | ![Монитор](docs/system.png) Монитор: нагрузка и процессы |
+| ![Уведомления](docs/inbox.png) Пропущенные уведомления | ![Снег](docs/snow.png) Снег, кристаллы и иней внутри стекла |
 
 ## Установка
 
