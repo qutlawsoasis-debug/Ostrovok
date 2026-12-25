@@ -398,14 +398,14 @@ float map(vec2 p) {
     return d;
 }
 
-// Профиль объёмной капли воды на стекле: полный, сочный 3D-купол (как в макро-съёмке),
-// чуть приплюснутый снизу и мягко вытянутый кверху по хвосту.
+// Профиль объёмной капли воды на стекле: полный 3D-купол с более тяжёлым низом,
+// слегка суженным хвостом и лёгкой органической асимметрией.
 float dropHeight(vec2 delta, float rad, float tailPull, float squashX) {
     float r = max(rad, 0.35);
     float yn = delta.y / r;
-    float yScaled = (yn > 0.0) ? (yn * 1.12) : (yn * mix(0.95, 0.68, tailPull));
-    float neck = clamp(-yn, 0.0, 1.45);
-    float xScaled = (delta.x / (r * squashX)) * (1.0 + (0.34 * tailPull + 0.05) * neck * neck * 0.42);
+    float yScaled = (yn > 0.0) ? (yn * 1.15) : (yn * mix(0.95, 0.66, tailPull));
+    float neck = clamp(-yn, 0.0, 1.48);
+    float xScaled = (delta.x / (r * squashX)) * (1.0 + (0.36 * tailPull + 0.05) * neck * neck * 0.44);
     float u2 = xScaled * xScaled + yScaled * yScaled;
     if (u2 >= 1.0) return 0.0;
     return r * sqrt(max(1.0 - u2, 0.0));
@@ -417,14 +417,12 @@ float pathOffset(float y, float h1, float h2, float seed, float amp) {
     return (n1 * 2.0 + n2 * 0.72) * amp;
 }
 
-// Непрерывное поле высоты стекающих капель:
-// - каждый цикл получает новые случайные seed (без повтора одной и той же анимации);
-// - крупные капли (allowDrip) нависают на ровном нижнем крае, отрываются и быстро падают вниз.
+// Непрерывное поле высоты стекающих капель строго ВНУТРИ стекла островка:
+// каждый цикл получает свежие случайные координаты, размер, кривую дорожки и след.
 void slidingField(
     vec2 lp, float glassH, float t, float cellW,
-    float minR, float maxR, float minPer, float maxPer, float skipProb, bool allowDrip, float seed,
-    inout float hGlass, inout float effR, inout float wakeOut,
-    inout float hAir, inout float rAir, inout float aAir
+    float minR, float maxR, float minPer, float maxPer, float skipProb, float seed,
+    inout float hGlass, inout float effR, inout float wakeOut
 ) {
     float col = floor(lp.x / cellW);
     float localX = lp.x - (col + 0.5) * cellW;
@@ -445,134 +443,66 @@ void slidingField(
     float amp = cellW * 0.11;
     float pSeed = seed + cycleIdx * 7.13;
 
-    // Учитываем скругление нижних углов острова; капаем только с ровной центральной кромки.
-    float midX = (col + 0.5) * cellW + baseOff;
-    float dxCenter = abs(midX - u_blob[0].z);
-    float flatHalf = max(0.0, u_blob[0].z - u_rad[0]);
-    float dxC = max(0.0, dxCenter - flatHalf);
-    float cornerDrop = (dxC < u_rad[0])
-        ? (u_rad[0] - sqrt(max(0.0, u_rad[0] * u_rad[0] - dxC * dxC)))
-        : u_rad[0];
-    float edgeY = glassH - cornerDrop;
-    bool canDrip = allowDrip && (u_compat < 0.5) && (dxC <= 0.5);
+    float tSlide = mix(0.56, 0.72, r2);
+    float startY = (r4 > 0.70) ? mix(2.0, glassH * 0.24, r3) : (-rad * 2.4);
+    float endY = glassH + rad * 2.6;
 
-    float tSlide = mix(0.48, 0.60, r2);
-    float tHang = canDrip ? mix(0.09, 0.15, r4) : 0.04;
-    float tDetach = tSlide + tHang;
-    float startY = (r4 > 0.72) ? mix(2.0, glassH * 0.22, r3) : (-rad * 2.4);
-    float stopY = canDrip ? (edgeY - rad * 0.55) : (edgeY + rad * 1.4);
-
-    float headY = stopY;
+    float headY = endY;
     float trailFade = 1.0;
-    float sq = mix(0.94, 1.08, r1);
-    float dripX = baseOff + pathOffset(edgeY, r1, r2, pSeed, amp);
+    float sq = mix(0.92, 1.10, r1);
 
     if (phase < tSlide) {
         float uSlide = phase / tSlide;
         float p0 = smoothstep(0.0, 1.0, uSlide);
         float jerkEnv = smoothstep(0.05, 0.22, uSlide) * smoothstep(0.96, 0.78, uSlide);
-        float jerk = (vnoise1(uSlide * 7.0 + r1 * 19.0 + pSeed) - 0.5) * 0.075 * jerkEnv;
-        headY = mix(startY, stopY, clamp(p0 + jerk, 0.0, 1.0));
+        float jerk = (vnoise1(uSlide * 7.2 + r1 * 19.0 + pSeed) - 0.5) * 0.08 * jerkEnv;
+        headY = mix(startY, endY, clamp(p0 + jerk, 0.0, 1.0));
         float speedNow = 0.28 + 0.72 * sin(uSlide * 3.14159);
         float hx = baseOff + pathOffset(headY, r1, r2, pSeed, amp);
         vec2 dHead = vec2(localX - hx, lp.y - headY);
-        if (abs(dHead.x) < rad * 1.3 && abs(dHead.y) < rad * 1.8) {
-            float hd = dropHeight(dHead, rad, 0.55 + 0.36 * speedNow, sq);
+        dHead.x += sin(dHead.y * 0.65 + r2 * 6.28318) * 0.04 * rad;
+        if (abs(dHead.x) < rad * 1.3 && abs(dHead.y) < rad * 1.85) {
+            float hd = dropHeight(dHead, rad, 0.58 + 0.38 * speedNow, sq);
             if (hd > 0.001) {
                 hGlass = smax(hGlass, hd, 0.18);
                 if (hd > 0.08) effR = max(effR, rad);
             }
         }
-    } else if (canDrip && phase < tDetach) {
-        // Капля повисает на ровной нижней кромке, набухает и вытягивает короткую шейку.
-        float uHang = (phase - tSlide) / max(tHang, 0.02);
-        trailFade = 1.0 - 0.36 * uHang;
-        float hangRad = rad * (0.98 + 0.16 * sin(uHang * 1.5708));
-        float neckRad = rad * mix(0.68, 0.34, uHang);
-        float sag = hangRad * (0.28 + 0.92 * uHang * uHang);
-        float bellyY = stopY + sag;
-        float dx = localX - dripX;
-
-        if (abs(dx) < hangRad * 1.25 && lp.y > stopY - rad * 1.2 && lp.y < bellyY + hangRad * 1.35) {
-            float neckH = dropHeight(vec2(dx, lp.y - (edgeY - rad * 0.35)), neckRad, 0.12, 1.02);
-            float bellyH = dropHeight(vec2(dx, lp.y - bellyY), hangRad, 0.58 * uHang, mix(0.96, 0.80, uHang));
-            float comb = smax(neckH, bellyH, 0.50);
-            if (comb > 0.001) {
-                hGlass = smax(hGlass, comb, 0.18);
-                if (comb > 0.08) effR = max(effR, hangRad);
-                hAir = smax(hAir, comb, 0.18);
-                if (comb > 0.06) { rAir = max(rAir, hangRad); aAir = max(aAir, 1.0); }
-            }
-        }
-    } else if (canDrip) {
-        // Отрыв и быстрое ускорение вниз в прозрачную пустоту под островком.
-        float uFall = (phase - tDetach) / max(1.0 - tDetach, 0.04);
-        trailFade = smoothstep(0.55, 0.0, uFall);
-        float dx = localX - dripX;
-
-        float remK = smoothstep(0.32, 0.0, uFall);
-        if (remK > 0.03 && abs(dx) < rad && abs(lp.y - (edgeY - 0.5)) < rad) {
-            float remR = rad * 0.44 * remK;
-            float remH = dropHeight(vec2(dx, lp.y - (edgeY - 0.45)), remR, 0.05, 1.15);
-            if (remH > 0.001) {
-                hGlass = smax(hGlass, remH, 0.12);
-                if (remH > 0.06) effR = max(effR, remR);
-                hAir = smax(hAir, remH, 0.12);
-                if (remH > 0.05) { rAir = max(rAir, remR); aAir = max(aAir, remK); }
-            }
-        }
-
-        float fallStart = edgeY + rad * 0.90;
-        float fallDist = uFall * uFall * 96.0;
-        float fallFade = smoothstep(38.0, 14.0, fallDist);
-        if (fallFade > 0.01) {
-            float fallY = fallStart + fallDist;
-            float fallR = rad * mix(0.96, 0.72, uFall);
-            float fSq = mix(0.84, 0.64, min(uFall * 1.5, 1.0));
-            float fTail = 0.70 + 0.75 * min(uFall * 1.6, 1.0);
-            if (abs(dx) < fallR * 1.25 && lp.y > fallY - fallR * 2.3 && lp.y < fallY + fallR * 1.35) {
-                float fd = dropHeight(vec2(dx, lp.y - fallY), fallR, fTail, fSq);
-                if (fd > 0.001) {
-                    hAir = smax(hAir, fd, 0.12);
-                    if (fd > 0.05) { rAir = max(rAir, fallR); aAir = max(aAir, fallFade); }
-                }
-            }
-        }
     } else {
         float uEnd = (phase - tSlide) / max(1.0 - tSlide, 0.04);
-        trailFade = smoothstep(0.50, 0.0, uEnd);
+        trailFade = smoothstep(0.85, 0.0, uEnd);
     }
 
-    // Влажный след и неровные остаточные капли только на самом стекле
+    // Влажный след и неровные остаточные капли позади головы
     float behind = headY - lp.y;
-    float trailLen = min(glassH * 0.72 + 16.0, 180.0);
-    if (trailFade > 0.01 && behind > rad * 0.35 && behind < trailLen && lp.y > startY - 2.0 && lp.y < edgeY) {
+    float trailLen = min(glassH * 0.76 + 18.0, 190.0);
+    if (trailFade > 0.01 && behind > rad * 0.35 && behind < trailLen && lp.y > startY - 2.0) {
         float tFade = smoothstep(trailLen, rad * 0.35, behind) * trailFade;
         float lineX = baseOff + pathOffset(lp.y, r1, r2, pSeed, amp);
         float dxLine = abs(localX - lineX);
-        float wHalf = rad * mix(0.28, 0.82, tFade);
+        float wHalf = rad * mix(0.28, 0.84, tFade);
         wakeOut = max(wakeOut, smoothstep(wHalf, wHalf * 0.16, dxLine) * tFade);
 
-        float stepY = mix(7.2, 11.2, r2);
+        float stepY = mix(6.8, 10.8, r2);
         float rowF = lp.y / stepY;
         float r0 = floor(rowF);
         float r1i = r0 + ((fract(rowF) > 0.5) ? 1.0 : -1.0);
         for (int i = 0; i < 2; i++) {
             float row = (i == 0) ? r0 : r1i;
             float hr = hash12(vec2(col * 31.3 + pSeed, row * 13.7 + seed));
-            if (hr < 0.42) continue;
+            if (hr < 0.40) continue;
             float hry = hash12(vec2(row * 19.1 + pSeed, col * 7.9 + seed));
             float hrx = hash12(vec2(row * 23.7 + pSeed, col * 43.3 + seed));
             float ty = (row + 0.18 + 0.64 * hry) * stepY;
-            if (ty < startY || ty > edgeY - 0.6) continue;
+            if (ty < startY) continue;
             float tBeh = headY - ty;
-            if (tBeh <= rad * 0.5 || tBeh >= trailLen) continue;
-            float tf = smoothstep(trailLen, rad * 0.5, tBeh) * trailFade;
-            float tx = baseOff + pathOffset(ty, r1, r2, pSeed, amp) + (hrx - 0.5) * rad * 0.78;
-            float sizeMix = (hr - 0.42) / 0.58;
-            float trR = mix(0.85, 2.05, sizeMix * sizeMix) * (0.52 + 0.48 * tf) * (0.76 + 0.24 * (rad / 3.8));
+            if (tBeh <= rad * 0.48 || tBeh >= trailLen) continue;
+            float tf = smoothstep(trailLen, rad * 0.48, tBeh) * trailFade;
+            float tx = baseOff + pathOffset(ty, r1, r2, pSeed, amp) + (hrx - 0.5) * rad * 0.80;
+            float sizeMix = (hr - 0.40) / 0.60;
+            float trR = mix(0.85, 2.05, sizeMix * sizeMix) * (0.50 + 0.50 * tf) * (0.76 + 0.24 * (rad / 3.8));
             if (abs(localX - tx) < trR * 1.3 && abs(lp.y - ty) < trR * 1.6) {
-                float td = dropHeight(vec2(localX - tx, lp.y - ty), trR, 0.20, mix(0.92, 1.08, hrx)) * (0.65 + 0.35 * tf);
+                float td = dropHeight(vec2(localX - tx, lp.y - ty), trR, 0.22, mix(0.92, 1.08, hrx)) * (0.62 + 0.38 * tf);
                 if (td > 0.001) {
                     hGlass = smax(hGlass, td, 0.14);
                     if (td > 0.08) effR = max(effR, trR);
@@ -582,7 +512,7 @@ void slidingField(
     }
 }
 
-// Чистые сидящие капли на стекле (без пыльной мелкой крошки по всему чёрному корпусу).
+// Чистые сидящие капли на стекле: перерождаются в новых точках каждый цикл.
 void staticField(
     vec2 lp, float t, float cell, float minR, float maxR, float density, float seed,
     float clearMask,
@@ -617,7 +547,7 @@ void staticField(
         float rad = mix(minR, maxR, h2 * h3) * (0.76 + 0.24 * appear);
         if (abs(dp.x) >= rad * 1.25 || abs(dp.y) >= rad * 1.35) continue;
         float sq = mix(0.90, 1.12, h1 / max(density, 0.01));
-        float dh = dropHeight(dp, rad, 0.10 + 0.22 * h3, sq) * appear;
+        float dh = dropHeight(dp, rad, 0.12 + 0.24 * h3, sq) * appear;
         if (dh > 0.001) {
             hOut = smax(hOut, dh, 0.12);
             if (dh > 0.08) effR = max(effR, rad);
@@ -625,34 +555,24 @@ void staticField(
     }
 }
 
-void evalWater(
-    vec2 lp, float glassH, bool isCompact, float t, bool wantStatic,
-    out float hGlass, out float effR, out float wakeOut,
-    out float hAir, out float rAir, out float aAir
-) {
+void evalWater(vec2 lp, float glassH, bool isCompact, float t, out float hGlass, out float effR, out float wakeOut) {
     hGlass = 0.0;
     effR = 0.0;
     wakeOut = 0.0;
-    hAir = 0.0;
-    rAir = 0.0;
-    aAir = 0.0;
     if (isCompact) {
-        // Только редкий первый слой отрывается и падает вниз с ровной нижней кромки.
-        slidingField(lp, glassH, t, 64.0, 3.0, 4.9, 5.8, 9.8, 0.30, true, 1.7, hGlass, effR, wakeOut, hAir, rAir, aAir);
-        slidingField(lp + vec2(31.0, 0.0), glassH, t + 4.3, 44.0, 1.8, 3.0, 4.4, 7.6, 0.32, false, 11.3, hGlass, effR, wakeOut, hAir, rAir, aAir);
+        slidingField(lp, glassH, t, 54.0, 3.0, 5.0, 4.8, 8.4, 0.24, 1.7, hGlass, effR, wakeOut);
+        slidingField(lp + vec2(26.0, 0.0), glassH, t + 4.3, 38.0, 1.8, 3.0, 3.8, 6.8, 0.28, 11.3, hGlass, effR, wakeOut);
     } else {
-        slidingField(lp, glassH, t, 96.0, 3.0, 4.8, 7.4, 12.6, 0.32, true, 3.1, hGlass, effR, wakeOut, hAir, rAir, aAir);
-        slidingField(lp + vec2(47.0, 0.0), glassH, t + 5.7, 64.0, 1.8, 3.1, 5.8, 10.2, 0.30, false, 17.9, hGlass, effR, wakeOut, hAir, rAir, aAir);
+        slidingField(lp, glassH, t, 82.0, 3.0, 4.9, 6.8, 11.8, 0.20, 3.1, hGlass, effR, wakeOut);
+        slidingField(lp + vec2(41.0, 0.0), glassH, t + 5.7, 56.0, 1.8, 3.1, 5.2, 9.6, 0.26, 17.9, hGlass, effR, wakeOut);
     }
     float wake = clamp(wakeOut, 0.0, 1.0);
-    if (wantStatic) {
-        float clear = 1.0 - smoothstep(0.06, 0.42, wake);
-        if (clear > 0.01) {
-            if (isCompact) {
-                staticField(lp, t, 20.0, 1.25, 2.55, 0.28, 7.2, clear, hGlass, effR);
-            } else {
-                staticField(lp, t, 32.0, 1.25, 2.50, 0.18, 23.5, clear, hGlass, effR);
-            }
+    float clear = 1.0 - smoothstep(0.06, 0.42, wake);
+    if (clear > 0.01) {
+        if (isCompact) {
+            staticField(lp, t, 20.0, 1.25, 2.55, 0.30, 7.2, clear, hGlass, effR);
+        } else {
+            staticField(lp, t, 32.0, 1.25, 2.50, 0.20, 23.5, clear, hGlass, effR);
         }
     }
     wakeOut = wake;
@@ -664,13 +584,10 @@ void main() {
     vec2 p = px / ppp;
     float d = map(p);
     float body = clamp(0.5 - d * ppp, 0.0, 1.0);
+    // Дождь строго внутри островка — ни одна капля не вылезает за его границы.
+    if (body <= 0.01) { o = vec4(0.0); return; }
 
     float topY = u_blob[0].y - u_blob[0].w;
-    float botY = u_blob[0].y + u_blob[0].w;
-    bool inDripZone = (u_compat < 0.5) && (p.y >= botY - 6.0) && (p.y <= botY + 46.0)
-        && (abs(p.x - u_blob[0].x) <= max(0.0, u_blob[0].z - u_rad[0]) + 12.0);
-    if (body <= 0.01 && !inDripZone) { o = vec4(0.0); return; }
-
     float earClip = (u_ear > 0.5) ? smoothstep(u_blob[0].z + 1.0, u_blob[0].z - 3.0, abs(p.x - u_blob[0].x)) : 1.0;
     float edgeFade = ((u_ear > 0.5) ? smoothstep(topY, topY + 1.4, p.y) : 1.0) * earClip;
     float glassH = max(u_blob[0].w * 2.0, 24.0);
@@ -678,43 +595,8 @@ void main() {
     vec2 lp = p - (u_blob[0].xy - u_blob[0].zw);
     float t = u_time;
 
-    float hC, effR, wake, hAir, rAir, aAir;
-    evalWater(lp, glassH, isCompact, t, body > 0.01, hC, effR, wake, hAir, rAir, aAir);
-
-    // Свободно висящая/падающая капля: гладкая наполненная стеклянная бусина
-    // (тёмный полупрозрачный верх, прохладная каустика снизу и резкий блик — БЕЗ полой обводки!).
-    vec3 airPre = vec3(0.0);
-    float airOutA = 0.0;
-    if (inDripZone && hAir > 0.01 && aAir > 0.01) {
-        float eps = 0.28;
-        float hX, rX, wX, aX, rAX, aAX, hY, rY, wY, aY, rAY, aAY;
-        evalWater(lp + vec2(eps, 0.0), glassH, isCompact, t, false, hX, rX, wX, aX, rAX, aAX);
-        evalWater(lp + vec2(0.0, eps), glassH, isCompact, t, false, hY, rY, wY, aY, rAY, aAY);
-        vec2 gA = vec2(hAir - aX, hAir - aY) / eps;
-        float glA = length(gA);
-        vec2 gnA = (glA > 1e-5) ? (gA / glA) : vec2(0.0);
-        float stA = spow(min(glA, 2.6) / 2.6, 0.72);
-        vec3 nA = snorm3(vec3(gnA * stA * 0.92, sqrt(max(0.05, 1.0 - stA * stA * 0.85))));
-
-        float aMask = smoothstep(0.02, 0.30, hAir) * aAir * u_strength;
-        float fresA = spow(clamp(1.0 - nA.z, 0.0, 1.0), 3.0) * 0.16;
-        float lowGlow = spow(clamp(nA.y * 0.82 + 0.18, 0.0, 1.0), 2.1);
-        vec3 lKeyA = snorm3(vec3(-0.44, -0.68, 0.58));
-        vec3 rVecA = reflect(-lKeyA, nA);
-        float specA = spow(max(rVecA.z, 0.0), 30.0) * 0.95;
-        vec3 baseA = mix(vec3(0.07, 0.09, 0.12), vec3(0.42, 0.54, 0.70), smoothstep(-0.35, 0.85, nA.y));
-        vec3 colA = baseA
-            + vec3(0.68, 0.82, 0.98) * (lowGlow * 0.44 + fresA)
-            + vec3(1.0) * specA;
-        float alphaA = clamp(aMask * (0.68 + lowGlow * 0.16 + specA * 0.28), 0.0, 0.94);
-        airPre = clamp(colA, 0.0, 1.0) * alphaA;
-        airOutA = alphaA;
-    }
-
-    if (body <= 0.01) {
-        o = vec4(airPre, airOutA);
-        return;
-    }
+    float hC, effR, wake;
+    evalWater(lp, glassH, isCompact, t, hC, effR, wake);
 
     float shA = 0.0;
     float dropMask = smoothstep(0.02, 0.28, hC) * body * edgeFade * u_strength;
@@ -723,35 +605,39 @@ void main() {
     float bgLum = dot(bgCenter.rgb, vec3(0.299, 0.587, 0.114));
 
     if (dropMask < 0.85) {
-        float hSh, rSh, wSh, d1, d2, d3;
-        evalWater(lp - vec2(0.20, 0.95), glassH, isCompact, t, true, hSh, rSh, wSh, d1, d2, d3);
+        float hSh, rSh, wSh;
+        evalWater(lp - vec2(0.22, 0.95), glassH, isCompact, t, hSh, rSh, wSh);
         float shMask = smoothstep(0.06, 0.65, hSh) * (1.0 - dropMask) * smoothstep(0.95, 2.35, rSh);
-        shA = shMask * body * edgeFade * u_strength * mix(0.28, 0.10, smoothstep(0.18, 0.72, bgLum));
+        shA = shMask * body * edgeFade * u_strength * mix(0.28, 0.09, smoothstep(0.18, 0.72, bgLum));
     }
 
-    float wakeGloss = wake * body * edgeFade * u_strength * (0.048 + 0.022 * bgLum);
+    float wakeGloss = wake * body * edgeFade * u_strength * (0.052 + 0.022 * bgLum);
+    if (dropMask <= 0.004 && shA <= 0.004 && wakeGloss <= 0.004) {
+        o = vec4(0.0);
+        return;
+    }
 
     vec3 outPre = vec3(0.84, 0.91, 1.0) * wakeGloss;
     float outA = clamp(max(shA, wakeGloss), 0.0, 1.0);
 
     if (dropMask > 0.004) {
         float eps = 0.28;
-        float hX, rX, wX, d1, d2, d3, hY, rY, wY, d4, d5, d6;
-        evalWater(lp + vec2(eps, 0.0), glassH, isCompact, t, true, hX, rX, wX, d1, d2, d3);
-        evalWater(lp + vec2(0.0, eps), glassH, isCompact, t, true, hY, rY, wY, d4, d5, d6);
+        float hX, rX, wX, hY, rY, wY;
+        evalWater(lp + vec2(eps, 0.0), glassH, isCompact, t, hX, rX, wX);
+        evalWater(lp + vec2(0.0, eps), glassH, isCompact, t, hY, rY, wY);
         vec2 grad = vec2(hC - hX, hC - hY) / eps;
         float gLen = length(grad);
         vec2 gn = (gLen > 1e-5) ? (grad / gLen) : vec2(0.0);
-        float slope = min(gLen, 2.6) / 2.6;
+        float slope = min(gLen, 2.65) / 2.65;
         float steep = spow(slope, 0.70);
-        vec3 n = snorm3(vec3(gn.x * steep * 0.94, gn.y * steep * 0.94, sqrt(max(0.04, 1.0 - steep * steep * 0.88))));
+        vec3 n = snorm3(vec3(gn.x * steep * 0.95, gn.y * steep * 0.95, sqrt(max(0.04, 1.0 - steep * steep * 0.90))));
 
-        // Масштаб преломления зависит от размера самой капли:
-        // крупные капли сочно увеличивают буквы, мелкие на цветной иконке не тянут чёрный фон извне.
+        // Масштаб преломления строго зависит от размера самой капли —
+        // крупные линзы сочно гнут буквы, мелкие на цветной иконке не тянут чёрный фон.
         vec2 margin = 1.5 / max(u_vp.zw, vec2(1.0));
-        float effPx = clamp(effR * 1.05, 0.65, 4.40) * ppp;
+        float effPx = clamp(effR * 1.12, 0.70, 4.50) * ppp;
         vec2 disp = vec2(-n.x, n.y) * effPx / max(u_vp.zw, vec2(1.0));
-        vec2 chr = disp * 0.038;
+        vec2 chr = disp * 0.032;
         vec2 uvR = clamp(fbUv + disp + chr, margin, vec2(1.0) - margin);
         vec2 uvG = clamp(fbUv + disp,       margin, vec2(1.0) - margin);
         vec2 uvB = clamp(fbUv + disp - chr, margin, vec2(1.0) - margin);
@@ -761,39 +647,38 @@ void main() {
         float refrOk = smoothstep(0.45, 0.88, min(sR.a, min(sG.a, sB.a)));
         vec3 refr = mix(bgCenter.rgb, vec3(sR.r, sG.g, sB.b), refrOk) * 1.06;
 
-        float sizeVis = smoothstep(0.75, 2.1, effR);
+        // Реалистичный свет на воде: изогнутый блик-полумесяц по мениску, точечная искра,
+        // затемнённый верх для объёма и нижняя каустика цвета фона под каплей.
+        float sizeVis = smoothstep(0.75, 2.05, effR);
         float glintDim = mix(1.0, 0.68, smoothstep(0.28, 0.78, bgLum));
-        float topShade = mix(0.84, 1.0, smoothstep(-0.78, 0.30, n.y));
-        float rimBand = smoothstep(0.18, 0.86, 1.0 - n.z);
+        float topShade = mix(0.80, 1.0, smoothstep(-0.82, 0.25, n.y));
+        float rimBand = smoothstep(0.16, 0.86, 1.0 - n.z);
 
-        float lowerArc = spow(clamp(n.y * 0.88 + 0.16, 0.0, 1.0), 1.65) * rimBand;
+        float lowerArc = spow(clamp(n.y * 0.88 + 0.16, 0.0, 1.0), 1.60) * rimBand;
         vec3 causticTint = mix(
-            vec3(0.70, 0.82, 0.96),
-            refr * 1.32 + vec3(0.10, 0.14, 0.18),
+            vec3(0.68, 0.80, 0.96),
+            refr * 1.38 + vec3(0.10, 0.14, 0.18),
             smoothstep(0.03, 0.32, bgLum)
         );
-        vec3 caustic = causticTint * lowerArc * (0.36 + 0.24 * sizeVis);
+        vec3 caustic = causticTint * lowerArc * (0.38 + 0.26 * sizeVis);
+
+        vec3 nArc = snorm3(vec3(n.x * 0.62, n.y * 1.18, n.z));
+        vec3 lArc = snorm3(vec3(-0.52, -0.62, 0.58));
+        float specArc = spow(max(dot(nArc, lArc), 0.0), 11.0) * rimBand * 0.40 * sizeVis * glintDim;
 
         vec3 lKey = snorm3(vec3(-0.46, -0.68, 0.57));
-        vec3 lSky = snorm3(vec3(-0.26, -0.80, 0.54));
         vec3 rVec = reflect(-lKey, n);
-        float specTight = spow(max(rVec.z, 0.0), 28.0) * 0.86 * sizeVis * glintDim;
-        float specBroad = spow(max(dot(n, lSky), 0.0), 4.8) * 0.20 * (0.32 + 0.68 * sizeVis) * glintDim;
-        float fresnel = spow(clamp(1.0 - n.z, 0.0, 1.0), 2.5) * (0.20 + 0.10 * sizeVis) * mix(1.0, 0.48, smoothstep(0.25, 0.75, bgLum));
+        float specPin = spow(max(rVec.z, 0.0), 42.0) * 0.78 * sizeVis * glintDim;
+        float fresnel = spow(clamp(1.0 - n.z, 0.0, 1.0), 2.5) * (0.20 + 0.08 * sizeVis) * mix(1.0, 0.45, smoothstep(0.25, 0.75, bgLum));
 
         vec3 dropCol = refr * topShade
             + caustic
-            + vec3(0.86, 0.92, 1.0) * (specBroad + fresnel)
-            + vec3(1.0) * specTight;
+            + vec3(0.86, 0.92, 1.0) * (specArc + fresnel)
+            + vec3(1.0) * specPin;
         dropCol = clamp(dropCol, 0.0, 1.0);
 
         outPre = dropCol * dropMask + outPre * (1.0 - dropMask);
         outA = clamp(dropMask + (1.0 - dropMask) * outA, 0.0, 1.0);
-    }
-
-    if (airOutA > 0.004) {
-        outPre = outPre * body + airPre * (1.0 - body);
-        outA = outA * body + airOutA * (1.0 - body);
     }
 
     o = vec4(outPre, outA);

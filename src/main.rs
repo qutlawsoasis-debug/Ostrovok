@@ -2808,8 +2808,8 @@ impl App {
                 }
                 Seg::Lyric { text, progress, fresh } => {
                     let full_w = p.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x;
-                    let w = full_w.clamp(112.0, 296.0) + 4.0;
-                    let area = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())).shrink2(vec2(2.0, 0.0)).intersect(rect);
+                    let w = full_w.clamp(112.0, 296.0) + 12.0;
+                    let area = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())).shrink2(vec2(3.0, 0.0)).intersect(rect);
                     let ease = 1.0 - (1.0 - *fresh).powi(3);
                     let y_off = (1.0 - ease) * 7.0;
                     draw_karaoke_text(&p, area, text, semi(13.0), *progress, ease, y_off, Align2::LEFT_CENTER);
@@ -3210,7 +3210,7 @@ impl App {
                 match lyric {
                     Some((line, prog, fresh)) => {
                         let ease = 1.0 - (1.0 - fresh).powi(3);
-                        let lr = Rect::from_min_max(pos2(x, music_r.top() + 33.0), pos2(music_r.right() - 20.0, music_r.top() + 54.0));
+                        let lr = Rect::from_min_max(pos2(x, music_r.top() + 31.0), pos2(music_r.right() - 20.0, music_r.top() + 56.0));
                         draw_karaoke_text(&text, lr, &line, FontId::proportional(13.0), prog, ease, (1.0 - ease) * 4.0, Align2::LEFT_CENTER);
                     }
                     None => {
@@ -7062,7 +7062,7 @@ impl eframe::App for App {
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
                     if self.precipitation() == 1 && !slim {
-                        let strength = if self.mode == Mode::Pill { 1.0 } else { 0.82 };
+                        let strength = if self.mode == Mode::Pill { 1.0 } else { 0.74 };
                         rain_pass = Some((fx.clone(), params, strength));
                     }
                     ui.painter().add(egui::PaintCallback {
@@ -8235,39 +8235,141 @@ fn current_lyric_line(lyrics: &[(f64, String)], at: f64) -> Option<(String, f32,
     Some((text.to_string(), progress, fresh))
 }
 
-/// Рисует караоке-строку: приглушённый текст + яркая бегущая подсветка слева направо
-/// и плавная автопрокрутка, если фраза шире отведённой области.
+/// Раскладывает строку на слова и их доли длительности [start, end] в 0…1
+/// (длинные слова и слова перед знаками препинания держатся дольше, короткие пролетают быстрее).
+fn lyric_word_spans(text: &str) -> Vec<(&str, f32, f32)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let weights: Vec<f32> = words
+        .iter()
+        .map(|w| {
+            let chars = w.chars().filter(|c| c.is_alphanumeric()).count().max(1) as f32;
+            let pause = if w.ends_with(['.', '!', '?', '…', ',', ';', ':']) || *w == "—" { 1.35 } else { 0.0 };
+            (chars.powf(0.72) + 0.8 + pause).max(1.2)
+        })
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let mut acc = 0.0f32;
+    words
+        .into_iter()
+        .zip(weights)
+        .map(|(w, wt)| {
+            let s = acc / total;
+            acc += wt;
+            let e = acc / total;
+            (w, s, e)
+        })
+        .collect()
+}
+
+/// Рисует динамичное караоке по словам: выделяется текущее слово целиком
+/// (ярче, мягкая подложка, лёгкий подъём и масштаб), спетые чуть приглушены, будущие — в тени.
 fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, progress: f32, alpha: f32, y_off: f32, _align: Align2) {
     let a = alpha.clamp(0.0, 1.0);
     if a <= 0.01 {
         return;
     }
-    let dim_c = rgba(255, 255, 255, (108.0 * a) as u8);
-    let lit_c = rgba(fg().r(), fg().g(), fg().b(), (255.0 * a) as u8);
-    let g_dim = p.layout_no_wrap(text.to_string(), font.clone(), dim_c);
-    let g_lit = p.layout_no_wrap(text.to_string(), font, lit_c);
-    let full_w = g_dim.size().x;
-    let text_h = g_dim.size().y;
+    let spans = lyric_word_spans(text);
+    if spans.is_empty() {
+        return;
+    }
+    let prog = progress.clamp(0.0, 1.0);
+    let space_w = p.layout_no_wrap(" ".to_string(), font.clone(), fg()).size().x.max(3.5) + 1.5;
+    let base_h = p.layout_no_wrap("Аg".to_string(), font.clone(), fg()).size().y;
+
+    let mut xs = Vec::with_capacity(spans.len());
+    let mut ws = Vec::with_capacity(spans.len());
+    let mut cur = 0.0f32;
+    for (_, &(w, _, _)) in spans.iter().enumerate() {
+        let ww = p.layout_no_wrap(w.to_string(), font.clone(), fg()).size().x;
+        xs.push(cur);
+        ws.push(ww);
+        cur += ww + space_w;
+    }
+    let full_w = (cur - space_w).max(0.0);
+
+    // Определяем активное слово и его центр для плавной автопрокрутки длинных строк
+    let active_idx = spans
+        .iter()
+        .position(|&(_, s, e)| prog >= s && prog < e)
+        .unwrap_or_else(|| spans.len() - 1);
+    let (a_word_s, a_word_e) = (spans[active_idx].1, spans[active_idx].2);
+    let a_span = (a_word_e - a_word_s).max(0.001);
+    let a_u = ((prog - a_word_s) / a_span).clamp(0.0, 1.0);
+    let focus_x = xs[active_idx] + ws[active_idx] * (0.35 + 0.30 * a_u);
     let over = (full_w - area.width()).max(0.0);
-    // Держим границу подсветки ближе к центру области, когда строка длинная
     let shift = if over > 0.0 {
-        (full_w * progress - area.width() * 0.45).clamp(0.0, over)
+        (focus_x - area.width() * 0.44).clamp(0.0, over)
     } else {
         0.0
     };
-    let tx = area.left() - shift;
-    let ty = area.center().y - text_h / 2.0 + y_off;
-    p.with_clip_rect(area).galley(pos2(tx, ty), g_dim, dim_c);
-    let lit_right = (tx + full_w * progress.clamp(0.0, 1.0)).min(area.right());
-    if lit_right > area.left() {
-        let lit_clip = Rect::from_min_max(area.min, pos2(lit_right, area.bottom()));
-        p.with_clip_rect(lit_clip).galley(pos2(tx, ty), g_lit, lit_c);
+
+    let clip = p.with_clip_rect(area);
+    let base_x = area.left() - shift;
+    let base_cy = area.center().y + y_off;
+    let fc = fg();
+    let ac = accent();
+
+    for (i, &(word, ws0, we0)) in spans.iter().enumerate() {
+        let wx = base_x + xs[i];
+        let ww = ws[i];
+        if wx + ww < area.left() - 6.0 || wx > area.right() + 6.0 {
+            continue;
+        }
+        let span = (we0 - ws0).max(0.001);
+        // Плавная энергия «активности» слова: мягкий вдох при входе, живое удержание и плавный спад после.
+        let active_k = if i == active_idx {
+            let enter = ((prog - ws0) / (span * 0.22).max(0.015)).clamp(0.0, 1.0);
+            let exit = ((we0 - prog) / (span * 0.22).max(0.015)).clamp(0.0, 1.0);
+            let curve = (enter * (2.0 - enter)).min(exit * (2.0 - exit));
+            0.58 + 0.42 * curve
+        } else if prog >= we0 {
+            let tail = ((prog - we0) / (span * 0.55).max(0.04)).clamp(0.0, 1.0);
+            (1.0 - tail) * 0.34
+        } else {
+            0.0
+        };
+
+        let is_past = prog >= we0;
+        let col_alpha = if i == active_idx {
+            255.0
+        } else if is_past {
+            168.0 + 70.0 * active_k
+        } else {
+            92.0
+        } * a;
+        let col = rgba(fc.r(), fc.g(), fc.b(), col_alpha.round().clamp(0.0, 255.0) as u8);
+
+        if active_k > 0.04 {
+            // мягкая капсула-подсветка под текущим словом (смесь темы и белого для читаемости)
+            let pr = mix(ac, fc, 0.55);
+            let pill_a = (30.0 * active_k * a).round().clamp(0.0, 255.0) as u8;
+            let lift = -1.9 * active_k;
+            let h_pad = 3.2 * active_k;
+            let pill = Rect::from_center_size(
+                pos2(wx + ww * 0.5, base_cy + lift),
+                vec2(ww + h_pad * 2.0, base_h + 2.5),
+            );
+            clip.rect_filled(pill, Rounding::same(6.0), rgba(pr.r(), pr.g(), pr.b(), pill_a));
+        }
+
+        let w_font = if active_k > 0.05 {
+            FontId::new(font.size + 1.05 * active_k, font.family.clone())
+        } else {
+            font.clone()
+        };
+        let g = p.layout_no_wrap(word.to_string(), w_font, col);
+        let dx = (ww - g.size().x) * 0.5;
+        let lift = -1.9 * active_k;
+        clip.galley(pos2(wx + dx, base_cy - g.size().y * 0.5 + lift), g, col);
     }
 }
 
 #[cfg(test)]
 mod karaoke_tests {
-    use super::current_lyric_line;
+    use super::{current_lyric_line, lyric_word_spans};
 
     #[test]
     fn picks_line_and_computes_progress() {
@@ -8287,6 +8389,20 @@ mod karaoke_tests {
         assert!((p2 - 0.5).abs() < 0.01);
         // Пустая строка-пауза не показывается
         assert!(current_lyric_line(&lrc, 31.0).is_none());
+    }
+
+    #[test]
+    fn word_spans_cover_line_and_weight_long_words() {
+        let spans = lyric_word_spans("и воспоминания, ночь");
+        assert_eq!(spans.len(), 3);
+        assert!((spans[0].1 - 0.0).abs() < 1e-4);
+        assert!((spans[2].2 - 1.0).abs() < 1e-4);
+        assert!((spans[0].2 - spans[1].1).abs() < 1e-4);
+        assert!((spans[1].2 - spans[2].1).abs() < 1e-4);
+        let d_short = spans[0].2 - spans[0].1;
+        let d_long = spans[1].2 - spans[1].1;
+        assert!(d_long > d_short * 2.0, "длинное слово должно держаться дольше предлога");
+        assert!(lyric_word_spans("   ").is_empty());
     }
 }
 
