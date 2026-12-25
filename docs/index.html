@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Островок — живая панель для Windows</title>
-<meta name="description" content="Островок — панель-остров в верхней части экрана Windows: часы, музыка, погода, буфер, заметки, уведомления и голосовой помощник. Бесплатно, с открытым кодом.">
+<meta name="description" content="Островок — панель-остров в верхней части экрана Windows: часы, музыка с караоке, живая погода, звук и бинды, пинг в играх, буфер обмена и уведомления. Бесплатно, с открытым кодом.">
 <meta property="og:title" content="Островок — живая панель для Windows">
 <meta property="og:description" content="Маленькая пилюля наверху экрана, которая раскрывается в панель с инструментами.">
 <meta property="og:image" content="https://qutlawsoasis-debug.github.io/Ostrovok/home.png">
@@ -185,20 +185,20 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
   <div class="wrap">
     <div class="kicker rise">Что внутри</div>
     <h2 class="rise">Всё мелкое и нужное — в одном месте</h2>
-    <p class="lead rise">Не нужно держать открытыми плеер, погоду, заметки и диспетчер задач. Остров показывает главное и прячется, когда не нужен.</p>
+    <p class="lead rise">Не нужно держать открытыми плеер, микшер, погоду и диспетчер задач. Остров показывает главное и прячется в тонкую полоску, когда не нужен.</p>
     <div class="grid">
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c6b5ff,#7f63ff)"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div><h3>Музыка и живой звук</h3><p>Что играет, текст песни, перемотка щелчком по полосе. Эквалайзер показывает настоящий звук компьютера, а без текста песни — зеркальную волну.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9fd8ff,#3a8cf0)"><svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 0 1 0 9z"/></svg></div><h3>Погода и подсказки</h3><p>Почасовой график, осадки, Луна и долгота дня. Подсказки на 12 часов: зонт, куртка, сильный ветер.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffd59a,#e89a2c)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></div><h3>Календарь и мировые часы</h3><p>Праздники России, выходные цветом, точки по числу дел. Под календарём — время в других городах.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c6b5ff,#7f63ff)"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div><h3>Музыка и караоке</h3><p>Управление треком, обложка, живой эквалайзер по звуку системы и динамичное караоке по словам прямо в пилюле и карточке музыки.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9fd8ff,#3a8cf0)"><svg viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 0 1 0 9z"/></svg></div><h3>Живая погода на GPU</h3><p>Почасовой прогноз, Луна и долгота дня. Внутри островка — реалистичные капли дождя с преломлением и снег с кристаллами и инеем.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffd59a,#e89a2c)"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></div><h3>Звук и точные бинды</h3><p>Микшер громкости по программам и глобальные горячие клавиши для точного переключения между колонками и наушниками.</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffc58f,#f0743a)"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Уведомления</h3><p>Telegram, Discord и WhatsApp всплывают в пилюле со значком непрочитанных. Пропущенные — списком с фильтром по мессенджеру.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8e6ff,#3a9fd8)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></div><h3>Умный буфер</h3><p>История с поиском, булавками и миниатюрами картинок. Последнюю запись можно сделать заглавной, одной строкой, транслитом или исправить раскладку.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffb3d1,#e8508c)"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg></div><h3>Таймер и «Фокус»</h3><p>Циферблат с паузой и временем окончания, секундомер, режим 25/5 и «Неделя фокуса» с серией дней.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9ff0bd,#25b866)"><svg viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg></div><h3>Дела, заметки, полка</h3><p>Срок прямо в тексте дела: «до пятницы», «завтра». Заметки с чек-листами, полка для файлов с миниатюрами.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffa8a8,#e85050)"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></div><h3>Напоминания</h3><p>Быстрые кнопки времени, повтор каждый день, по будням или раз в неделю. За 10 минут до срока в пилюле идёт отсчёт.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c3cbe0,#6b7491)"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Система</h3><p>Громкость каждой программы, кнопка «Тихо» и пресеты, монитор с топом по процессору и памяти. Отложенный сон, батарейка в пилюле при низком заряде.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#b8c4ff,#5868e8)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></div><h3>Сводка</h3><p>Лента дня: сутки полосой с «сейчас» и напоминаниями. Ряд быстрых действий настраивается под себя.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8f0ff,#22a7c7)"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></div><h3>Снимки, текст и QR</h3><p>Снимок области с разметкой рамками — исходник не трогается. Текст с картинки, пипетка, QR-код для ссылки или Wi-Fi.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#e3c8ff,#9b5cf0)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div><h3>Строка поиска</h3><p>Alt + Пробел: программы даже в неправильной раскладке, «5 км в мили», «время токио», «до нового года», «напомни 18:30 позвонить». Недавние запросы под рукой.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8e6ff,#3a9fd8)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></div><h3>Умный буфер</h3><p>История с поиском, булавками и миниатюрами картинок. Подсказки для ссылок, цветов и примеров, перевод раскладки и транслит.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffb3d1,#e8508c)"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></div><h3>Игры и пинг</h3><p>Пинг до роутера и интернета, джиттер, потери пакетов, сводка после катки и уведомления о бесплатных раздачах Steam и Epic.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9ff0bd,#25b866)"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20m-4.9-7.1L6.9 19.1m0-14.2 10.2 14.2"/></svg></div><h3>Новогодний режим</h3><p>Тихий снег на экране (выключается в играх), сугробы по верхнему краю окон и тонкая гирлянда над панелью задач.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffa8a8,#e85050)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg></div><h3>Пульт и питание</h3><p>«Не беспокоить», яркость монитора (DDC/CI), заряд батареи и Bluetooth, блокировка, сон и отложенные действия.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c3cbe0,#6b7491)"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Система и совместимость</h3><p>Монитор CPU, памяти и сети, 5 тем (включая OLED), прилипание к краям экрана и режим совместимости для AMD/Intel.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#b8c4ff,#5868e8)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></div><h3>Быстрая сводка</h3><p>Время, погода, музыка, кольца нагрузки, громкость, микрофон и ряд быстрых кнопок: снимок, микшер, пинг, буфер и «Не бесп.».</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8f0ff,#22a7c7)"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></div><h3>Снимки и OCR</h3><p>Снимок области с разметкой рамками без изменения исходника и распознавание текста прямо из карточки или истории буфера.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#e3c8ff,#9b5cf0)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div><h3>Строка поиска</h3><p>Alt + Пробел: запуск программ (даже в другой раскладке), быстрый калькулятор, открытие сайтов и поиск в Google.</p></div>
     </div>
   </div>
 </section>
@@ -217,19 +217,10 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
     <div class="kicker rise">Как это выглядит</div>
     <h2 class="rise">Стекло, мягкий свет и немного характера</h2>
     <div class="rows">
-      <div class="row rise"><div class="txt"><span class="tag">Обзор</span><h3>Погода, которая не врёт про вечер</h3><p>Почасовой прогноз с графиком, вероятность осадков и дни с диапазоном температур. Подсказки на 12 часов — зонт, куртка, ветер; внизу Луна и долгота дня. В пилюле — живая погода: капли, снег или солнце.</p></div><!-- снимок: weather.png --><img src="weather.png" alt="Страница погоды с графиком по часам" loading="lazy"></div>
+      <div class="row rise"><div class="txt"><span class="tag">Обзор</span><h3>Погода на стекле</h3><p>Почасовой прогноз с графиком, вероятность осадков, Луна и долгота дня. Внутри островка — живые капли дождя с преломлением и снег с кристаллами и инеем.</p></div><!-- снимок: weather.png --><img src="weather.png" alt="Страница погоды с графиком по часам" loading="lazy"></div>
       <div class="row rise"><div class="txt"><span class="tag">Записи</span><h3>Ничего не потеряется</h3><p>Пропущенные сообщения собираются в список, фишки сверху оставляют один мессенджер. В пилюле — значок с числом непрочитанных. Всё хранится только в памяти и исчезает при перезапуске.</p></div><img src="inbox.png" alt="Список уведомлений из мессенджеров" loading="lazy"></div>
-      <div class="row rise"><div class="txt"><span class="tag">Система</span><h3>Громкость каждой программы</h3><p>Браузер тише, игра громче — колесом мыши, не открывая микшер Windows. Кнопка «Тихо» убавляет до 20&nbsp;%, повторный щелчок возвращает как было; пресеты 25, 50, 75 и 100&nbsp;%.</p></div><img src="sound.png" alt="Громкость по программам" loading="lazy"></div>
+      <div class="row rise"><div class="txt"><span class="tag">Звук</span><h3>Громкость и вывод по биндам</h3><p>Микшер громкости каждой программы и быстрое переключение на колонки или наушники по горячим клавишам, работающим сразу без перезапуска.</p></div><img src="sound.png" alt="Громкость по программам" loading="lazy"></div>
       <div class="row rise"><div class="txt"><span class="tag">Монитор</span><h3>Что тормозит компьютер</h3><p>График нагрузки, сеть и два топа программ — по процессору и по памяти. Щелчок по карточке открывает диспетчер задач.</p></div><!-- снимок: system.png --><img src="system.png" alt="Монитор системы" loading="lazy"></div>
-      <div class="row rise"><div class="txt"><span class="tag">Обзор</span><h3>Календарь с праздниками</h3><p>Выходные цветом, точки по числу дел, праздники России со звёздочкой. Под календарём — мировые часы, а в поиске «до нового года» посчитает дни.</p></div><!-- снимок: calendar.png --><img src="calendar.png" alt="Календарь с делами и праздниками" loading="lazy"></div>
-      <div class="row rise"><div class="txt"><span class="tag">Инструменты</span><h3>Фокус и пауза без отдельных приложений</h3><p>Циферблат с делениями и временем окончания, пауза в любой момент. «Фокус 25/5» сам чередует работу и перерыв, а «Неделя фокуса» показывает серию дней.</p></div><!-- снимок: timer.png --><img src="timer.png" alt="Таймер и режим Фокус" loading="lazy"></div>
-      <div class="row rise"><div class="txt"><span class="tag">Записи</span><h3>Полка для файлов</h3><p>Перетащите файл на остров — он подождёт на полке, пока не понадобится. Картинки видны миниатюрами, а не значками.</p></div><!-- снимок: shelf.png --><img src="shelf.png" alt="Полка с файлами" loading="lazy"></div>
-      <div class="row rise"><div class="txt"><span class="tag">Записи</span><h3>Дела со сроком в тексте</h3><p>Напишите «купить подарок до пятницы» — у дела появится срок, а список сам отсортируется по нему.</p></div><!-- снимок: todo.png --><img src="todo.png" alt="Список дел со сроками" loading="lazy"></div>
-      <!-- снимок: markup.png -->
-      <!-- снимок: notes.png -->
-      <!-- снимок: qr-wifi.png -->
-      <!-- снимок: clipboard.png -->
-      <!-- снимок: search.png -->
     </div>
   </div>
 </section>
@@ -251,19 +242,16 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
     <div class="priv">
       <div class="glass rise"><h3>Что уходит в интернет</h3><ul>
         <li>город и его координаты — на open-meteo.com, если вы указали город для погоды;</li>
-        <li>запрос свежих курсов — на open.er-api.com, когда вы спрашиваете про валюту; суммы не уходят;</li>
         <li>исполнитель и название трека — на lrclib.net, если включён текст песен;</li>
         <li>проверка обновлений — в релизы на GitHub, раз в минуту; выключается в настройках;</li>
-        <li>переписка во вкладке «ИИ» — в выбранный вами сервис, если вы указали ключ;</li>
-        <li>вопросы Джарвиса и то, что он прочитал по вашей просьбе, например буфер, — только если указан облачный мозг; ответы для озвучки — в Fish Audio, если указан его ключ;</li>
-        <li>модели Джарвиса — скачиваются с GitHub и Hugging Face, когда вы нажмёте «Скачать»;</li>
-        <li>фраза для перевода — в Google Переводчик, только когда вы нажмёте «Перевести».</li>
+        <li>списки текущих бесплатных раздач игр — из открытых адресов Steam и Epic Games;</li>
+        <li>фраза для перевода и поиск — в Google / Google Переводчик, только по вашему щелчку.</li>
       </ul></div>
       <div class="glass rise no"><h3>Что остаётся у вас</h3><ul>
-        <li>буфер обмена, заметки, дела и файлы на полке — кроме того, что вы сами отправили из списка «Что уходит»;</li>
+        <li>буфер обмена и снимки экрана — кроме того, что вы сами открыли или перевели;</li>
         <li>уведомления — только в памяти, до перезапуска;</li>
         <li>звук для эквалайзера — анализируется на месте;</li>
-        <li>речь для Джарвиса — распознаётся на компьютере.</li>
+        <li>настройки и бинды — в %APPDATA%\Ostrovok\settings.json.</li>
       </ul></div>
     </div>
   </div>
