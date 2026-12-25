@@ -75,6 +75,7 @@ struct RainUniforms {
     ear: Option<glow::UniformLocation>,
     compat: Option<glow::UniformLocation>,
     strength: Option<glow::UniformLocation>,
+    mode: Option<glow::UniformLocation>,
     bg: Option<glow::UniformLocation>,
 }
 
@@ -303,6 +304,7 @@ uniform float u_rip;
 uniform float u_ear;
 uniform float u_compat;
 uniform float u_strength;
+uniform float u_mode;   // 1.0 = дождь, 2.0 = снег
 uniform sampler2D u_bg;
 out vec4 o;
 
@@ -333,6 +335,17 @@ float vnoise1(float x) {
     float f = fract(x);
     float u = f * f * (3.0 - 2.0 * f);
     return mix(hash11(i), hash11(i + 1.0), u);
+}
+
+float vnoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 float smax(float a, float b, float k) {
@@ -578,13 +591,137 @@ void evalWater(vec2 lp, float glassH, bool isCompact, float t, out float hGlass,
     wakeOut = wake;
 }
 
+// Слой падающего снега внутри стекла с честным рандомом на каждый цикл:
+// far/mid/bokeh-глубина, лёгкий ветер, мягкое вращение и 6-лучевые кристаллы без atan().
+float snowLayer(vec2 lp, float glassH, float t, float cellW, float minR, float maxR, float minPer, float maxPer, float skipProb, float swayAmp, bool crystal, bool bokeh, float seed, out float glint) {
+    glint = 0.0;
+    float col = floor(lp.x / cellW);
+    float localX = lp.x - (col + 0.5) * cellW;
+    float period = mix(minPer, maxPer, hash12(vec2(col * 11.9 + seed, 5.7 + seed)));
+    float colPhase = hash12(vec2(col * 27.3 + seed, 9.1 + seed));
+    float raw = t / period + colPhase;
+    float cycleIdx = mod(floor(raw), 4096.0);
+    float phase = fract(raw);
+
+    float r1 = hash12(vec2(col * 17.3 + seed, cycleIdx * 31.7 + 13.1));
+    float r2 = hash12(vec2(col * 41.1 + seed, cycleIdx * 53.3 + 29.7));
+    float r3 = hash12(vec2(col * 29.7 + seed, cycleIdx * 19.9 + 71.3));
+    float r4 = hash12(vec2(col * 59.3 + seed, cycleIdx * 43.1 + 47.9));
+    if (r1 < skipProb) return 0.0;
+
+    float rad = mix(minR, maxR, r3 * 0.65 + r4 * 0.35);
+    float baseOff = (r2 - 0.5) * cellW * 0.30;
+    float wind = sin(t * mix(0.65, 1.35, r1) + r3 * 6.28318) * swayAmp
+               + (vnoise1(t * 0.35 + col * 3.1 + seed) - 0.5) * swayAmp * 1.1;
+    float fx = baseOff + wind;
+    float fy = -rad * 2.2 + phase * (glassH + rad * 4.4);
+    vec2 dp = vec2(localX - fx, lp.y - fy);
+    float dist = length(dp);
+    if (dist > rad * 1.35) return 0.0;
+
+    float u = dist / max(rad, 0.3);
+    float alpha = 0.0;
+    if (bokeh) {
+        // расфокусированная мягкая снежинка на переднем плане
+        alpha = smoothstep(1.0, 0.12, u) * smoothstep(1.15, 0.55, u) * (0.65 + 0.35 * sin(t * 2.1 + r4 * 6.28318));
+    } else if (crystal) {
+        float ang = t * mix(-1.4, 1.4, r4) + r2 * 6.28318;
+        float ca = cos(ang);
+        float sa = sin(ang);
+        vec2 rp = vec2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
+        vec2 dir = rp / max(dist, 1e-4);
+        // 6-лучевая симметрия cos(6θ) = 2*cos²(3θ) - 1, без atan()
+        float c3 = dir.x * (dir.x * dir.x - 3.0 * dir.y * dir.y);
+        float c6 = 2.0 * c3 * c3 - 1.0;
+        float star = mix(0.72, 1.0, c6 * 0.5 + 0.5);
+        float core = smoothstep(0.55, 0.0, u);
+        float rays = smoothstep(star, 0.12, u) * 0.85;
+        alpha = max(core, rays);
+        glint = spow(max(c6, 0.0), 4.0) * smoothstep(0.95, 0.25, u) * (0.45 + 0.55 * sin(t * 4.5 + r3 * 6.28318));
+    } else {
+        alpha = smoothstep(1.0, 0.22, u);
+        glint = smoothstep(0.65, 0.0, u) * max(0.0, sin(t * 3.8 + r2 * 6.28318 + cycleIdx));
+    }
+    return alpha * mix(0.65, 1.0, r4);
+}
+
+// Снег и лёгкая морозная кромка строго внутри островка.
+vec4 renderSnow(vec2 lp, float glassH, float d, float body, float edgeFade, float t, bool isCompact, vec2 fbUv) {
+    float frostBand = isCompact ? 10.0 : 18.0;
+    float edgeIn = smoothstep(frostBand, 0.0, -d);
+    float sideWeight = smoothstep(0.32, 0.94, abs(lp.x / max(u_blob[0].z, 1.0) - 1.0));
+    float botWeight = smoothstep(0.50, 1.0, lp.y / max(glassH, 1.0));
+    float f1 = vnoise2(lp * 0.16 + vec2(3.7, 9.1));
+    float f2 = vnoise2(lp * 0.42 + vec2(17.3, 5.9));
+    float f3 = vnoise2(lp * 0.85 + vec2(7.1, 29.3));
+    float frostPattern = smoothstep(0.42, 0.84, f1 * 0.48 + f2 * 0.32 + f3 * 0.20);
+    float frostMask = edgeIn * max(sideWeight * 0.80, botWeight * 0.62) * frostPattern * (isCompact ? 0.22 : 0.26);
+    float frostSparkle = smoothstep(0.89, 0.99, vnoise2(lp * 0.72 + vec2(t * 0.14, -t * 0.09))) * frostMask * 1.15;
+
+    // Нежный налёт снега по самой нижней внутренней кромке (не перекрывает полосу прогресса и подписи)
+    float ridge = (vnoise1(lp.x * 0.085 + 1.9) * 0.68 + vnoise1(lp.x * 0.23 + 7.4) * 0.32);
+    float driftH = isCompact ? mix(0.8, 2.2, ridge) : mix(1.4, 3.6, ridge);
+    float fromBot = glassH - lp.y;
+    float drift = smoothstep(driftH, 0.0, fromBot) * (isCompact ? 0.24 : 0.32);
+    float driftSpark = smoothstep(0.87, 0.99, vnoise2(lp * 0.88 + vec2(t * 0.18, 2.3))) * drift * 1.05;
+
+    // 3 слоя падающего снега + редкие тающие снежинки на самом стекле
+    float g1, g2, g3;
+    float sFar, sMid, sNear;
+    if (isCompact) {
+        sFar  = snowLayer(lp, glassH, t, 20.0, 0.70, 1.25, 3.6, 6.2, 0.24, 2.0, false, false, 2.3, g1) * 0.46;
+        sMid  = snowLayer(lp + vec2(9.0, 0.0), glassH, t + 2.7, 32.0, 1.50, 2.60, 4.4, 7.6, 0.28, 3.8, true, false, 13.7, g2) * 0.86;
+        sNear = snowLayer(lp + vec2(21.0, 0.0), glassH, t + 6.1, 72.0, 3.0, 4.8, 5.2, 8.8, 0.44, 6.5, false, true, 29.1, g3) * 0.36;
+    } else {
+        sFar  = snowLayer(lp, glassH, t, 26.0, 0.85, 1.45, 8.5, 14.5, 0.22, 4.5, false, false, 5.1, g1) * 0.44;
+        sMid  = snowLayer(lp + vec2(17.0, 0.0), glassH, t + 3.4, 38.0, 1.85, 3.15, 10.0, 16.5, 0.24, 7.0, true, false, 19.3, g2) * 0.88;
+        sNear = snowLayer(lp + vec2(37.0, 0.0), glassH, t + 8.3, 88.0, 3.4, 5.6, 11.5, 18.5, 0.40, 10.0, false, true, 41.7, g3) * 0.34;
+    }
+
+    // Редкие прилипшие снежинки, которые мягко тают на тёплом стекле
+    float melt = 0.0;
+    float cell = isCompact ? 28.0 : 44.0;
+    vec2 gv = lp / cell;
+    vec2 id = floor(gv);
+    float rate = 0.08 + 0.06 * hash12(id + vec2(7.1, 3.3));
+    float lRaw = t * rate + hash12(id * 1.4 + vec2(2.7, 11.9));
+    float lIdx = mod(floor(lRaw), 2048.0);
+    float lPh = fract(lRaw);
+    float h1 = hash12(id + vec2(lIdx * 13.7, 5.3));
+    if (h1 < (isCompact ? 0.28 : 0.22)) {
+        float h2 = hash12(id * 1.9 + vec2(lIdx * 7.3, 19.1));
+        float h3 = hash12(id * 2.1 + vec2(23.7, lIdx * 11.3));
+        vec2 off = (vec2(h2, h3) - 0.5) * cell * 0.55;
+        vec2 mp = (lp - (id + 0.5) * cell) - off;
+        float mr = mix(1.0, 1.85, h2 * h3);
+        float app = smoothstep(0.0, 0.16, lPh) * smoothstep(1.0, 0.45, lPh);
+        melt = smoothstep(mr, mr * 0.15, length(mp)) * app * 0.42;
+    }
+
+    float flakeA = clamp(sFar + sMid + sNear + melt, 0.0, 0.95);
+    float sparkle = clamp(g1 * 0.25 + g2 * 0.65 + g3 * 0.18 + frostSparkle + driftSpark, 0.0, 1.0);
+    float edgeIce = clamp(frostMask + drift, 0.0, 0.65);
+
+    vec4 bg = texture(u_bg, fbUv);
+    float bgLum = dot(bg.rgb, vec3(0.299, 0.587, 0.114));
+    // на светлых иконках снег остаётся чистым белым, на тёмном стекле — с лёгким ледяным оттенком
+    vec3 iceCol = mix(vec3(0.84, 0.92, 1.0), vec3(0.95, 0.98, 1.0), smoothstep(0.15, 0.65, bgLum));
+    vec3 flakeCol = mix(vec3(0.90, 0.95, 1.0), vec3(1.0), clamp(sMid + sparkle, 0.0, 1.0));
+
+    float totalA = clamp(max(edgeIce, flakeA) * body * edgeFade * u_strength, 0.0, 0.95);
+    if (totalA <= 0.004) return vec4(0.0);
+    float wFlake = flakeA / max(flakeA + edgeIce * 0.65, 1e-4);
+    vec3 col = mix(iceCol, flakeCol, clamp(wFlake, 0.0, 1.0)) + vec3(0.94, 0.98, 1.0) * sparkle * 0.35;
+    return vec4(clamp(col, 0.0, 1.0) * totalA, totalA);
+}
+
 void main() {
     float ppp = max(u_ppp, 0.25);
     vec2 px = vec2(gl_FragCoord.x - u_org.x, u_org.y - gl_FragCoord.y);
     vec2 p = px / ppp;
     float d = map(p);
     float body = clamp(0.5 - d * ppp, 0.0, 1.0);
-    // Дождь строго внутри островка — ни одна капля не вылезает за его границы.
+    // Осадки строго внутри островка — ни одна капля и снежинка не вылезает за границы.
     if (body <= 0.01) { o = vec4(0.0); return; }
 
     float topY = u_blob[0].y - u_blob[0].w;
@@ -594,13 +731,18 @@ void main() {
     bool isCompact = glassH < 85.0;
     vec2 lp = p - (u_blob[0].xy - u_blob[0].zw);
     float t = u_time;
+    vec2 fbUv = (gl_FragCoord.xy - u_vp.xy) / max(u_vp.zw, vec2(1.0));
+
+    if (u_mode > 1.5) {
+        o = renderSnow(lp, glassH, d, body, edgeFade, t, isCompact, fbUv);
+        return;
+    }
 
     float hC, effR, wake;
     evalWater(lp, glassH, isCompact, t, hC, effR, wake);
 
     float shA = 0.0;
     float dropMask = smoothstep(0.02, 0.28, hC) * body * edgeFade * u_strength;
-    vec2 fbUv = (gl_FragCoord.xy - u_vp.xy) / max(u_vp.zw, vec2(1.0));
     vec4 bgCenter = texture(u_bg, fbUv);
     float bgLum = dot(bgCenter.rgb, vec3(0.299, 0.587, 0.114));
 
@@ -836,6 +978,7 @@ impl Fx {
                         ear: rl("u_ear"),
                         compat: rl("u_compat"),
                         strength: rl("u_strength"),
+                        mode: rl("u_mode"),
                         bg: rl("u_bg"),
                     };
                     (Some(rp), Some(ru))
@@ -853,9 +996,9 @@ impl Fx {
         }
     }
 
-    /// Поверхностный слой реалистичных дождевых капель: копирует готовый кадр острова с видеокарты
-    /// в маленькую текстуру и рисует поверх капли с настоящим преломлением, бликами и следами.
-    pub fn paint_rain(&self, gl: &glow::Context, vp: [i32; 4], ppp: f32, p: &Params, strength: f32) {
+    /// Поверхностный слой живой погоды (kind: 1 — дождь, 2 — снег): копирует готовый кадр острова
+    /// с видеокарты в маленькую текстуру и рисует поверх капли или снег с инеем строго внутри формы.
+    pub fn paint_weather(&self, gl: &glow::Context, vp: [i32; 4], ppp: f32, p: &Params, strength: f32, kind: u8) {
         let (Some(prog), Some(u)) = (self.rain_prog, self.rain_u.as_ref()) else { return };
         let [vx, vy, vw, vh] = vp;
         if vw < 4 || vh < 4 || vw > 4096 || vh > 4096 || strength <= 0.01 {
@@ -901,6 +1044,7 @@ impl Fx {
             gl.uniform_1_f32(u.ear.as_ref(), p.ear);
             gl.uniform_1_f32(u.compat.as_ref(), if p.compat { 1.0 } else { 0.0 });
             gl.uniform_1_f32(u.strength.as_ref(), strength.clamp(0.0, 1.0));
+            gl.uniform_1_f32(u.mode.as_ref(), kind as f32);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             gl.uniform_1_i32(u.bg.as_ref(), 0);
@@ -977,6 +1121,8 @@ mod tests {
         assert!(FS.contains("uniform float u_compat;"));
         assert!(!FS.contains("dEarBox"), "старая коробка ушка давала шов и вертикальную линию внутри угла");
         assert!(!FS.contains("b.x - 0.5"));
-        assert!(!RAIN_FS.contains("normalize("), "RAIN_FS должен использовать snorm3");
+        let code: String = RAIN_FS.lines().map(str::trim).filter(|l| !l.starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(!code.contains("normalize("), "RAIN_FS должен использовать snorm3");
+        assert!(!code.contains("atan("), "RAIN_FS не должен зависеть от atan(");
     }
 }

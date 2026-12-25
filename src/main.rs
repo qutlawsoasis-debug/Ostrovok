@@ -2719,10 +2719,10 @@ impl App {
     fn draw_pill(&self, ui: &egui::Ui, rect: Rect, segs: &[Seg], time: f64) {
         let p = ui.painter().with_clip_rect(rect);
         let cy = rect.center().y;
-        // живая погода: на видеокарте дождь рисуется отдельным слоем реалистичных капель поверх стекла (fx.rs::paint_rain),
-        // здесь остаётся снег и запасной дождь для программного режима без шейдера
+        // живая погода: на видеокарте дождь и снег рисуются шейдером поверх стекла (fx.rs::paint_weather),
+        // здесь остаётся запасной вариант для программного режима без шейдера
         let wet = self.precipitation();
-        if wet == 2 || (wet == 1 && self.fx.is_none()) {
+        if wet > 0 && self.fx.is_none() {
             let (h, inset) = (rect.height(), rect.height() / 2.0);
             let span = (rect.width() - 2.0 * inset).max(1.0);
             let frac = |v: f32| v - v.floor();
@@ -6993,7 +6993,7 @@ impl eframe::App for App {
             let to_cursor = d - (rect_v.center() - home);
             let light = if dist < 700.0 && to_cursor.length() > 1.0 { to_cursor.normalized() } else { vec2(-0.5, -0.86) };
             let body_dim = 255;
-            let mut rain_pass: Option<(Arc<fx::Fx>, fx::Params, f32)> = None;
+            let mut rain_pass: Option<(Arc<fx::Fx>, fx::Params, f32, u8)> = None;
             match self.fx.clone() {
                 Some(fx) => {
                     // форма: пилюля и капли рядом с ней; видеокарта сама срастит их
@@ -7061,9 +7061,10 @@ impl eframe::App for App {
                     };
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
-                    if self.precipitation() == 1 && !slim {
+                    let wet = self.precipitation();
+                    if wet > 0 && !slim {
                         let strength = if self.mode == Mode::Pill { 1.0 } else { 0.74 };
-                        rain_pass = Some((fx.clone(), params, strength));
+                        rain_pass = Some((fx.clone(), params, strength, wet));
                     }
                     ui.painter().add(egui::PaintCallback {
                         rect: ui.max_rect(),
@@ -7292,13 +7293,13 @@ impl eframe::App for App {
                     p.text(badge.center(), Align2::CENTER_CENTER, lbl, semi(10.5), fg());
                 }
             }
-            // Реалистичные дождевые капли поверх самого островка (копируют готовый кадр острова и преломляют его)
-            if let Some((rfx, rparams, strength)) = rain_pass {
+            // Живая погода поверх островка (дождь с преломлением или снег с инеем строго внутри формы)
+            if let Some((rfx, rparams, strength, wet_kind)) = rain_pass {
                 ui.painter().add(egui::PaintCallback {
                     rect: ui.max_rect(),
                     callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
                         let vp = info.viewport_in_pixels();
-                        rfx.paint_rain(painter.gl(), [vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px], info.pixels_per_point, &rparams, strength);
+                        rfx.paint_weather(painter.gl(), [vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px], info.pixels_per_point, &rparams, strength, wet_kind);
                     })),
                 });
             }
@@ -7354,8 +7355,8 @@ impl eframe::App for App {
             // плавный ход дождевых капель по стеклу (~50 кадров)
             Duration::from_millis(20)
         } else if self.precipitation() > 0 {
-            // снег идёт плавно, но без гонки кадров
-            Duration::from_millis(33)
+            // плавный снегопад с вращением снежинок (~40 кадров)
+            Duration::from_millis(25)
         } else {
             Duration::from_millis(90)
         };
