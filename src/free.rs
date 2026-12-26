@@ -33,6 +33,7 @@ impl Game {
 }
 
 const STEAM_URL: &str = "https://store.steampowered.com/search/results/?query=&maxprice=free&specials=1&category1=998&json=1&cc=ru&l=russian";
+const STEAM_DETAILS_URL: &str = "https://store.steampowered.com/api/appdetails?cc=us&filters=price_overview&appids=";
 const EPIC_URL: &str = "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=ru&country=RU";
 
 fn get(url: &str) -> Result<Value, String> {
@@ -47,7 +48,20 @@ fn get(url: &str) -> Result<Value, String> {
 /// Всё, что раздают сейчас: сначала Steam, потом Epic. Ошибка — только если не ответил ни один магазин.
 pub fn fetch() -> Result<Vec<Game>, String> {
     let now = chrono::Utc::now();
-    let steam = get(STEAM_URL).map(|v| parse_steam(&v));
+    let steam = get(STEAM_URL).and_then(|v| {
+        let candidates = parse_steam(&v);
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Поиск Steam с maxprice=free&specials=1 иногда возвращает игры с обычной скидкой (например −80%).
+        // Перепроверяем реальную цену через appdetails: оставляем только честные раздачи 100% -> 0.
+        let ids: Vec<String> = candidates.iter().filter_map(|g| g.appid.map(|id| id.to_string())).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let details = get(&format!("{STEAM_DETAILS_URL}{}", ids.join(",")))?;
+        Ok(filter_steam_giveaways(candidates, &details))
+    });
     let epic = get(EPIC_URL).map(|v| parse_epic(&v, now));
     match (steam, epic) {
         (Err(a), Err(_)) => Err(a),
@@ -57,6 +71,26 @@ pub fn fetch() -> Result<Vec<Game>, String> {
             Ok(out)
         }
     }
+}
+
+/// Оставляет из кандидатов Steam только настоящие раздачи:
+/// была платная цена (`initial > 0`), сейчас `final == 0` и `discount_percent == 100`.
+pub fn filter_steam_giveaways(candidates: Vec<Game>, details: &Value) -> Vec<Game> {
+    candidates
+        .into_iter()
+        .filter(|g| {
+            let Some(id) = g.appid else { return false };
+            let entry = &details[id.to_string()];
+            if entry["success"].as_bool() != Some(true) {
+                return false;
+            }
+            let po = &entry["data"]["price_overview"];
+            let initial = po["initial"].as_i64().unwrap_or(0);
+            let final_price = po["final"].as_i64();
+            let discount = po["discount_percent"].as_i64();
+            initial > 0 && final_price == Some(0) && discount == Some(100)
+        })
+        .collect()
 }
 
 /// Номер приложения из адреса картинки: …/steam/apps/1222140/capsule_sm_120.jpg
@@ -188,6 +222,26 @@ mod tests {
         assert_eq!(g[1].title, "Baldur's Gate 3");
         assert!(parse_steam(&json!({"desc":"","items":[]})).is_empty());
         assert!(parse_steam(&json!({"oops":1})).is_empty());
+    }
+
+    #[test]
+    fn steam_filters_fake_discounts() {
+        let candidates = vec![
+            Game { store: Store::Steam, id: "steam:100".into(), title: "Real Free".into(), url: "https://store.steampowered.com/app/100".into(), appid: Some(100), ends: None },
+            Game { store: Store::Steam, id: "steam:24010".into(), title: "Train Simulator Classic".into(), url: "https://store.steampowered.com/app/24010".into(), appid: Some(24010), ends: None },
+            Game { store: Store::Steam, id: "steam:730".into(), title: "CS2".into(), url: "https://store.steampowered.com/app/730".into(), appid: Some(730), ends: None },
+            Game { store: Store::Steam, id: "steam:404".into(), title: "Failed".into(), url: "https://store.steampowered.com/app/404".into(), appid: Some(404), ends: None },
+            Game { store: Store::Steam, id: "steam:999".into(), title: "Missing".into(), url: "https://store.steampowered.com/app/999".into(), appid: Some(999), ends: None },
+        ];
+        let details = json!({
+            "100": { "success": true, "data": { "price_overview": { "initial": 1999, "final": 0, "discount_percent": 100 } } },
+            "24010": { "success": true, "data": { "price_overview": { "initial": 2999, "final": 599, "discount_percent": 80 } } },
+            "730": { "success": true, "data": [] },
+            "404": { "success": false }
+        });
+        let real = filter_steam_giveaways(candidates, &details);
+        assert_eq!(real.len(), 1);
+        assert_eq!(real[0].appid, Some(100));
     }
 
     fn epic_el(title: &str, slug: &str, original: i64, start: &str, end: &str, pct: i64) -> Value {
