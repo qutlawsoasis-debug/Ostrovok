@@ -1,6 +1,6 @@
 [package]
 name = "ostrovok"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 license-file = "LICENSE"
 description = "Островок — живая панель в верхней части экрана Windows"

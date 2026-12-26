@@ -1415,6 +1415,202 @@ pub fn set_default_audio_output(device_id: &str) -> Result<(), String> {
     }
 }
 
+/// Проигрывает мягкий двойной звук-подтверждение **именно на указанном устройстве вывода**
+/// (по его Windows endpoint ID) в отдельном потоке, чтобы пользователь сразу слышал,
+/// где наушники, а где колонки. Ошибки игнорируются — UI не блокируется.
+pub fn play_audio_output_chime(device_id: &str) {
+    let id = device_id.trim().to_string();
+    if id.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("ostrovok-chime".into())
+        .spawn(move || {
+            let _ = play_audio_output_chime_inner(&id);
+        });
+}
+
+/// Сэмпл мягкого двухнотного «пинга» (E5 -> B5) длительностью ~0.30 с с плавным затуханием.
+fn chime_sample(t: f32) -> f32 {
+    if t < 0.0 || t >= 0.30 {
+        return 0.0;
+    }
+    let note = |start: f32, freq: f32, decay: f32, gain: f32| -> f32 {
+        let dt = t - start;
+        if dt < 0.0 {
+            return 0.0;
+        }
+        let attack = (dt / 0.006).min(1.0);
+        let env = attack * (-dt * decay).exp();
+        let tau = std::f32::consts::TAU;
+        let fund = (tau * freq * dt).sin();
+        let overtone = (tau * freq * 2.0 * dt).sin() * 0.22 * (-dt * 12.0).exp();
+        (fund + overtone) * env * gain
+    };
+    let s = note(0.0, 659.25, 13.0, 0.13) + note(0.075, 987.77, 11.0, 0.11);
+    // Мягкий фейд в самом конце, чтобы не было щелчка при остановке потока
+    let tail = ((0.30 - t) / 0.025).clamp(0.0, 1.0);
+    (s * tail).clamp(-0.95, 0.95)
+}
+
+fn play_audio_output_chime_inner(device_id: &str) -> windows::core::Result<()> {
+    use windows::core::GUID;
+    use windows::Win32::Media::Audio::{
+        IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+        AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    const WAVE_FORMAT_PCM: u16 = 1;
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+    const SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+    const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
+
+    #[derive(Clone, Copy)]
+    enum SampleKind {
+        F32,
+        I16,
+        I32,
+    }
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let id_w = HSTRING::from(device_id);
+        let dev = enumerator.GetDevice(&id_w)?;
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let mix_fmt: *mut WAVEFORMATEX = client.GetMixFormat()?;
+        if mix_fmt.is_null() {
+            return Ok(());
+        }
+
+        // Гарантируем освобождение mix_fmt при любом выходе из функции
+        struct MixGuard(*mut WAVEFORMATEX);
+        impl Drop for MixGuard {
+            fn drop(&mut self) {
+                unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
+            }
+        }
+        let _guard = MixGuard(mix_fmt);
+
+        let tag = (*mix_fmt).wFormatTag;
+        let channels = (*mix_fmt).nChannels as usize;
+        let sample_rate = (*mix_fmt).nSamplesPerSec;
+        let bits = (*mix_fmt).wBitsPerSample;
+        let cb_size = (*mix_fmt).cbSize;
+        if channels == 0 || sample_rate == 0 {
+            return Ok(());
+        }
+
+        let is_float = if tag == WAVE_FORMAT_IEEE_FLOAT {
+            true
+        } else if tag == WAVE_FORMAT_PCM {
+            false
+        } else if tag == WAVE_FORMAT_EXTENSIBLE && cb_size >= 22 {
+            // SubFormat находится через 24 байта от начала WAVEFORMATEXTENSIBLE
+            let base = mix_fmt as *const u8;
+            let sub = core::ptr::read_unaligned(base.add(24) as *const GUID);
+            if sub == SUBTYPE_IEEE_FLOAT {
+                true
+            } else if sub == SUBTYPE_PCM {
+                false
+            } else {
+                return Ok(());
+            }
+        } else {
+            return Ok(());
+        };
+
+        let kind = match (is_float, bits) {
+            (true, 32) => SampleKind::F32,
+            (false, 16) => SampleKind::I16,
+            (false, 32) => SampleKind::I32,
+            _ => return Ok(()),
+        };
+
+        // Буфер ~200 мс (в единицах 100 нс); отдаём весь сигнал чанками по мере освобождения
+        let buffer_hns: i64 = 2_000_000;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, buffer_hns, 0, mix_fmt, None)?;
+        let render: IAudioRenderClient = client.GetService()?;
+        let buf_frames = client.GetBufferSize()? as usize;
+        let sound_frames = (sample_rate as f32 * 0.30) as usize;
+        let tail_frames = (sample_rate as f32 * 0.05) as usize;
+        let total_frames = sound_frames + tail_frames;
+        let mut written = 0usize;
+
+        let write_chunk = |render: &IAudioRenderClient, start_frame: usize, frames: usize| -> windows::core::Result<()> {
+            let ptr = render.GetBuffer(frames as u32)?;
+            for i in 0..frames {
+                let frame_idx = start_frame + i;
+                let s = if frame_idx < sound_frames {
+                    chime_sample(frame_idx as f32 / sample_rate as f32)
+                } else {
+                    0.0
+                };
+                match kind {
+                    SampleKind::F32 => {
+                        let out = ptr as *mut f32;
+                        for ch in 0..channels {
+                            *out.add(i * channels + ch) = s;
+                        }
+                    }
+                    SampleKind::I16 => {
+                        let v = (s * i16::MAX as f32) as i16;
+                        let out = ptr as *mut i16;
+                        for ch in 0..channels {
+                            *out.add(i * channels + ch) = v;
+                        }
+                    }
+                    SampleKind::I32 => {
+                        let v = (s * i32::MAX as f32) as i32;
+                        let out = ptr as *mut i32;
+                        for ch in 0..channels {
+                            *out.add(i * channels + ch) = v;
+                        }
+                    }
+                }
+            }
+            render.ReleaseBuffer(frames as u32, 0)
+        };
+
+        // Заполняем буфер до запуска
+        let first = total_frames.min(buf_frames);
+        if first > 0 {
+            write_chunk(&render, 0, first)?;
+            written = first;
+        }
+        client.Start()?;
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+        while written < total_frames && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(12));
+            let padding = client.GetCurrentPadding().unwrap_or(buf_frames as u32) as usize;
+            let avail = buf_frames.saturating_sub(padding);
+            if avail == 0 {
+                continue;
+            }
+            let chunk = avail.min(total_frames - written);
+            write_chunk(&render, written, chunk)?;
+            written += chunk;
+        }
+
+        // Ждём, пока оставшиеся сэмплы реально доиграют в устройстве
+        while std::time::Instant::now() < deadline {
+            let padding = client.GetCurrentPadding().unwrap_or(0);
+            if padding == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = client.Stop();
+        Ok(())
+    }
+}
+
 /// Человекочитаемое название горячей клавиши (Ctrl + Alt + 1, F9, Alt + Shift + H).
 pub fn format_hotkey(mods: u32, vk: u32) -> String {
     let mut parts: Vec<String> = Vec::new();

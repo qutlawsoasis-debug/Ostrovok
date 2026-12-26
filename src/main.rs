@@ -4569,8 +4569,12 @@ impl App {
                     let max_nw = (dev_r.width() - 28.0).max(40.0);
                     let ink = if dev.active { fg() } else { mix(dim(), fg(), 0.55 + 0.45 * d_hov) };
                     p.text(pos2(row.left() + 23.0, row.center().y), Align2::LEFT_CENTER, fit_text(p, &short, semi(12.0), max_nw), semi(12.0), ink);
-                    if d_resp.clicked() && !dev.active {
-                        switch_to = Some(dev.id.clone());
+                    if d_resp.clicked() {
+                        if dev.active {
+                            sys::play_audio_output_chime(&dev.id);
+                        } else {
+                            switch_to = Some(dev.id.clone());
+                        }
                     }
 
                     let tip = if conflict {
@@ -7887,6 +7891,7 @@ impl App {
                     d.active = d.id == device_id;
                 }
                 self.audio_outs_probe.reset();
+                sys::play_audio_output_chime(device_id);
                 self.show_toast("\u{E767}", [0x30, 0xD1, 0x58], &format!("Вывод: {fallback_name}"), "", 2, true);
             }
             Err(err) => {
