@@ -4631,8 +4631,8 @@ impl App {
             let mix_ctx = ui.ctx().clone();
             let mix_paths: Vec<String> = self.mixer.iter().map(|a| a.path.clone()).collect();
             let mix_icons: Vec<_> = mix_paths.iter().map(|p| self.request_icon(&mix_ctx, p)).collect();
-            let tile_w = 72.0_f32;
-            let tile_h = (inner.height() - 2.0).clamp(78.0, 90.0);
+            let tile_w = 64.0_f32;
+            let tile_h = (inner.height() - 2.0).clamp(66.0, 76.0);
             let tile_gap = 6.0_f32;
             let avail_w = (ui.available_width() - 2.0).max(tile_w);
             let cols = ((avail_w + tile_gap) / (tile_w + tile_gap)).floor().max(1.0) as usize;
@@ -4674,43 +4674,40 @@ impl App {
                     if (v - app.level).abs() > 0.002 {
                         set = Some((i, v));
                     }
-                    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.10);
-                    if hot > 0.01 {
-                        p.rect_filled(tile.shrink2(vec2(2.0, 1.0)), Rounding::same(10.0), rgba(255, 255, 255, (11.0 * hot) as u8));
-                    }
+                    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.12);
 
-                    let radius = 20.0_f32;
-                    let center = pos2(tile.center().x, tile.top() + 27.0);
+                    let radius = 17.5_f32;
+                    let center = pos2(tile.center().x, tile.top() + 23.0);
+                    if hot > 0.01 {
+                        p.circle_filled(center, radius + 5.0 * hot, rgba(255, 255, 255, (12.0 * hot) as u8));
+                    }
                     let tone = if app.muted {
                         Color32::from_rgb(120, 120, 134)
                     } else if app.active {
                         accent()
                     } else {
-                        Color32::from_rgb(176, 180, 194)
+                        mix(Color32::from_rgb(165, 170, 184), Color32::WHITE, 0.35 * hot)
                     };
-                    ring(p, center, radius, 3.2 + 0.8 * hot, v, tone);
-                    let ang = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * v;
-                    let knob_col = if app.muted { Color32::from_rgb(170, 170, 184) } else { Color32::WHITE };
-                    p.circle_filled(center + vec2(ang.cos(), ang.sin()) * radius, 2.5 + 0.7 * hot, knob_col);
+                    ring(p, center, radius, 2.0 + 0.55 * hot, v, tone);
 
-                    let icon_r = Rect::from_center_size(center, vec2(20.0, 20.0));
+                    let icon_r = Rect::from_center_size(center, vec2(22.0, 22.0));
                     match &mix_icons[i] {
-                        Some(tex) => rounded_image(p, tex, icon_r, 4.0),
+                        Some(tex) => rounded_image(p, tex, icon_r, 5.0),
                         None => {
                             let letter: String = app.name.chars().take(1).collect();
-                            p.text(center, Align2::CENTER_CENTER, letter, semi(12.5), if app.muted { dim() } else { fg() });
+                            p.text(center, Align2::CENTER_CENTER, letter, semi(12.0), if app.muted { dim() } else { fg() });
                         }
                     }
                     if app.muted {
-                        p.circle_filled(center, radius - 3.2, rgba(16, 18, 24, 130));
-                        p.line_segment([icon_r.left_bottom().lerp(icon_r.center(), 0.15), icon_r.right_top().lerp(icon_r.center(), 0.15)], Stroke::new(2.0_f32, red));
+                        p.circle_filled(center, radius - 2.0, rgba(16, 18, 24, 145));
+                        p.line_segment([icon_r.left_bottom().lerp(icon_r.center(), 0.15), icon_r.right_top().lerp(icon_r.center(), 0.15)], Stroke::new(1.8_f32, red));
                     }
 
-                    let name_col = if app.muted { dim() } else if app.active { fg() } else { mix(dim(), fg(), 0.72) };
+                    let name_col = if app.muted { dim() } else if app.active { fg() } else { mix(dim(), fg(), 0.65 + 0.35 * hot) };
                     let pct_text = if app.muted { "мут".to_string() } else { format!("{:.0}%", v * 100.0) };
-                    let pct_col = if app.muted { red } else { dim() };
-                    p.text(pos2(tile.center().x, tile.top() + 60.0), Align2::CENTER_CENTER, fit_text(p, &app.name, semi(10.5), cell_w - 6.0), semi(10.5), name_col);
-                    p.text(pos2(tile.center().x, tile.top() + 73.0), Align2::CENTER_CENTER, pct_text, FontId::proportional(9.5), pct_col);
+                    let pct_col = if app.muted { red } else { mix(dim(), fg(), 0.55 * hot) };
+                    p.text(pos2(tile.center().x, tile.top() + 51.0), Align2::CENTER_CENTER, fit_text(p, &app.name, semi(10.0), cell_w - 4.0), semi(10.0), name_col);
+                    p.text(pos2(tile.center().x, tile.top() + 63.0), Align2::CENTER_CENTER, pct_text, FontId::proportional(9.5), pct_col);
                 }
             }
         });
