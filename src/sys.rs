@@ -1964,10 +1964,44 @@ fn disambiguate(apps: &mut [AppVol]) {
     }
 }
 
+/// Фоновые помощники и встроенные веб-движки, которым нечего делать в микшере программ.
+fn is_audio_helper(path: &str) -> bool {
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |s| s.0).to_ascii_lowercase();
+    matches!(
+        stem.as_str(),
+        "steamwebhelper"
+            | "steamservice"
+            | "steamerrorreporter"
+            | "steamerrorreporter64"
+            | "gameoverlayui"
+            | "gameoverlayui64"
+            | "msedgewebview2"
+            | "webviewhost"
+            | "crashhandler"
+            | "crashhandler64"
+            | "cefprocess"
+            | "cefsharp.browsersubprocess"
+            | "rundll32"
+            | "dllhost"
+            | "svchost"
+            | "audiodg"
+            | "backgroundtaskhost"
+            | "runtimebroker"
+            | "searchhost"
+            | "shellexperiencehost"
+            | "sihost"
+            | "nvcontainer"
+    )
+}
+
 /// Программы со звуком: сначала те, что играют прямо сейчас. Сессии одного exe склеены.
 pub fn app_volumes() -> Vec<AppVol> {
     let mut out: Vec<AppVol> = Vec::new();
     audio_sessions(|path, active, vol| unsafe {
+        if is_audio_helper(&path) {
+            return;
+        }
         let app = AppVol {
             name: app_display_name(&path),
             level: vol.GetMasterVolume().unwrap_or(1.0),
