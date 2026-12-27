@@ -592,8 +592,8 @@ void evalWater(vec2 lp, float glassH, bool isCompact, float t, out float hGlass,
 }
 
 // Слой падающего снега внутри стекла с честным рандомом на каждый цикл:
-// far/mid/bokeh-глубина, лёгкий ветер, мягкое вращение и 6-лучевые кристаллы без atan().
-float snowLayer(vec2 lp, float glassH, float t, float cellW, float minR, float maxR, float minPer, float maxPer, float skipProb, float swayAmp, bool crystal, bool bokeh, float seed, out float glint) {
+// вместо плоских звёздочек — мягкие пушистые комочки разного размера, глубины и скорости.
+float snowLayer(vec2 lp, float glassH, float t, float cellW, float minR, float maxR, float minPer, float maxPer, float skipProb, float swayAmp, bool clump, bool bokeh, float seed, out float glint) {
     glint = 0.0;
     float col = floor(lp.x / cellW);
     float localX = lp.x - (col + 0.5) * cellW;
@@ -607,42 +607,44 @@ float snowLayer(vec2 lp, float glassH, float t, float cellW, float minR, float m
     float r2 = hash12(vec2(col * 41.1 + seed, cycleIdx * 53.3 + 29.7));
     float r3 = hash12(vec2(col * 29.7 + seed, cycleIdx * 19.9 + 71.3));
     float r4 = hash12(vec2(col * 59.3 + seed, cycleIdx * 43.1 + 47.9));
+    float r5 = hash12(vec2(col * 73.7 + seed, cycleIdx * 61.3 + 19.3));
     if (r1 < skipProb) return 0.0;
 
-    float rad = mix(minR, maxR, r3 * 0.65 + r4 * 0.35);
-    float baseOff = (r2 - 0.5) * cellW * 0.30;
-    float wind = sin(t * mix(0.65, 1.35, r1) + r3 * 6.28318) * swayAmp
-               + (vnoise1(t * 0.35 + col * 3.1 + seed) - 0.5) * swayAmp * 1.1;
+    float rad = mix(minR, maxR, r3 * 0.55 + r4 * 0.45);
+    float baseOff = (r2 - 0.5) * cellW * 0.36;
+    float wind = sin(t * mix(0.55, 1.45, r1) + r3 * 6.28318) * swayAmp
+               + (vnoise1(t * 0.32 + col * 3.1 + seed + cycleIdx * 0.17) - 0.5) * swayAmp * 1.35;
     float fx = baseOff + wind;
-    float fy = -rad * 2.2 + phase * (glassH + rad * 4.4);
+    float fy = -rad * 2.4 + phase * (glassH + rad * 4.8);
     vec2 dp = vec2(localX - fx, lp.y - fy);
     float dist = length(dp);
-    if (dist > rad * 1.35) return 0.0;
+    if (dist > rad * 2.1) return 0.0;
 
     float u = dist / max(rad, 0.3);
     float alpha = 0.0;
     if (bokeh) {
-        // расфокусированная мягкая снежинка на переднем плане
-        alpha = smoothstep(1.0, 0.12, u) * smoothstep(1.15, 0.55, u) * (0.65 + 0.35 * sin(t * 2.1 + r4 * 6.28318));
-    } else if (crystal) {
-        float ang = t * mix(-1.4, 1.4, r4) + r2 * 6.28318;
+        // мягкий расфокусированный комочек на переднем плане
+        alpha = exp(-1.9 * u * u) * smoothstep(1.65, 0.65, u) * (0.65 + 0.35 * sin(t * 1.8 + r4 * 6.28318));
+    } else if (clump) {
+        // мягкий нерегулярный комочек из 3 смещённых пушистых капель-пылинок (без «звёздочек»)
+        float ang = t * mix(-1.2, 1.2, r4) + r2 * 6.28318;
         float ca = cos(ang);
         float sa = sin(ang);
-        vec2 rp = vec2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
-        vec2 dir = rp / max(dist, 1e-4);
-        // 6-лучевая симметрия cos(6θ) = 2*cos²(3θ) - 1, без atan()
-        float c3 = dir.x * (dir.x * dir.x - 3.0 * dir.y * dir.y);
-        float c6 = 2.0 * c3 * c3 - 1.0;
-        float star = mix(0.72, 1.0, c6 * 0.5 + 0.5);
-        float core = smoothstep(0.55, 0.0, u);
-        float rays = smoothstep(star, 0.12, u) * 0.85;
-        alpha = max(core, rays);
-        glint = spow(max(c6, 0.0), 4.0) * smoothstep(0.95, 0.25, u) * (0.45 + 0.55 * sin(t * 4.5 + r3 * 6.28318));
+        vec2 rp = vec2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca) / max(rad, 0.3);
+        float d0 = dot(rp, rp);
+        vec2 o1 = vec2(mix(0.32, 0.68, r5), mix(-0.35, 0.35, r1));
+        vec2 o2 = vec2(mix(-0.62, -0.26, r3), mix(-0.42, 0.42, r4));
+        float d1 = dot(rp - o1, rp - o1) / mix(0.36, 0.68, r2);
+        float d2 = dot(rp - o2, rp - o2) / mix(0.30, 0.56, r5);
+        float soft = max(exp(-2.1 * d0), max(exp(-2.3 * d1) * 0.82, exp(-2.4 * d2) * 0.72));
+        alpha = smoothstep(0.05, 0.85, soft);
+        glint = smoothstep(0.75, 1.0, soft) * max(0.0, sin(t * 3.1 + r3 * 6.28318 + cycleIdx)) * 0.45;
     } else {
-        alpha = smoothstep(1.0, 0.22, u);
-        glint = smoothstep(0.65, 0.0, u) * max(0.0, sin(t * 3.8 + r2 * 6.28318 + cycleIdx));
+        // мелкий дальний снежный шарик
+        alpha = exp(-2.2 * u * u);
+        glint = smoothstep(0.65, 0.0, u) * max(0.0, sin(t * 3.6 + r2 * 6.28318 + cycleIdx)) * 0.35;
     }
-    return alpha * mix(0.65, 1.0, r4);
+    return alpha * mix(0.62, 1.0, r4);
 }
 
 // Снег и лёгкая морозная кромка строго внутри островка.

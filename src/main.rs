@@ -6880,6 +6880,20 @@ impl eframe::App for App {
         self.pill_rect = rect;
         self.bubbles = bubbles_v.into_iter().map(|(r, sv, kind, text)| (r.translate(-origin.to_vec2()), sv, kind, text)).collect();
         let ear = notch_ear(docked_top, slim, self.mode == Mode::Pill, rect.height());
+        // Передаём окну зимы (winter.rs) HWND и реальный прямоугольник островка в пикселях экрана,
+        // чтобы снег всегда оставался ПОД островком, а сугробы на окнах обрезались за ним.
+        let island_rect = if invisible || self.hidden {
+            None
+        } else {
+            let pad_x = ear * ppp;
+            Some([
+                want[0] + (rect.left() * ppp - pad_x).round() as i32,
+                want[1] + (rect.top() * ppp).round() as i32,
+                want[0] + (rect.right() * ppp + pad_x).round() as i32,
+                want[1] + (rect.bottom() * ppp).round() as i32,
+            ])
+        };
+        winter::set_island(hwnd.unwrap_or(0), island_rect);
         let snap_guide = self.drag_snap.filter(|_| self.drag.is_some_and(|d| d.2));
         // режим совместимости: окно обрезано по корпусу острова, вогнутым «ушкам» чёлки, каплям и
         // подсказкам магнита (в пикселях окна). Пока идёт смена формы (shape_busy — НЕ фоновая музыка),
