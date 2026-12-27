@@ -236,50 +236,36 @@ impl Canvas {
         }
     }
 
-    /// Мягкий нерегулярный комочек снега: основная пушистая точка + 1–3 смещённых микро-комочка.
-    /// Выглядит естественно (как реальный снег), а не как плоская 6-лучевая звёздочка.
+    /// Деликатная натуральная снежинка: слегка овальное мягкое зерно без грубых «гантелей» и без звёздочек.
     #[allow(clippy::too_many_arguments)]
-    fn snow_clump(&mut self, cx: f32, cy: f32, r: f32, rot: f32, puffs: &[(f32, f32, f32)], soft: f32, c: [f32; 3], a: f32) {
-        if a <= 0.004 || r <= 0.2 {
+    fn snow_dot(&mut self, cx: f32, cy: f32, r: f32, rot: f32, aspect: f32, soft: f32, c: [f32; 3], a: f32) {
+        if a <= 0.004 || r <= 0.15 {
             return;
         }
-        let reach = r * 1.9 + soft + 0.5;
+        let reach = r * aspect.max(1.0) + soft + 1.0;
         let Some(b) = self.clip(cx - reach, cy - reach, cx + reach, cy + reach) else { return };
         self.mark(b);
         let (sn, cs) = rot.sin_cos();
         let (w, oy) = (self.w as usize, self.oy as f32);
         let px = self.pixels();
-        let r2_inv = 1.0 / (r * r).max(0.15);
-        let soft_pad = soft.max(0.55) * soft.max(0.55) * 0.12;
-        // заранее считаем повёрнутые смещения и радиусы суб-комочков (1 раз на снежинку)
-        let mut pre = [(0.0f32, 0.0f32, 1.0f32, 1.0f32); 3];
-        let np = puffs.len().min(3);
-        for (i, &(ox, oy_p, sc)) in puffs.iter().take(np).enumerate() {
-            let rx = (ox * cs - oy_p * sn) * r;
-            let ry = (ox * sn + oy_p * cs) * r;
-            let pr = (r * sc).max(0.45);
-            pre[i] = (rx, ry, 1.0 / (pr * pr + soft_pad), 0.72 + 0.28 * sc);
-        }
+        let rx_inv = 1.0 / (r * aspect).max(0.25);
+        let ry_inv = 1.0 / r.max(0.25);
+        let falloff = (1.65 + 0.9 / soft.max(0.45)).clamp(1.75, 3.1);
         for y in b[1]..b[3] {
             let py = y as f32 + oy + 0.5 - cy;
             let row = y as usize * w;
             for x in b[0]..b[2] {
                 let qx = x as f32 + 0.5 - cx;
-                let d0 = (qx * qx + py * py) * r2_inv;
-                let mut cov = if d0 < 4.5 { (-1.9 * d0).exp() } else { 0.0 };
-                for &(rx, ry, inv_pr2, wt) in &pre[..np] {
-                    let dx = qx - rx;
-                    let dy = py - ry;
-                    let t2 = (dx * dx + dy * dy) * inv_pr2;
-                    if t2 < 4.2 {
-                        let v = (-2.0 * t2).exp() * wt;
-                        if v > cov {
-                            cov = v;
-                        }
+                let lx = (qx * cs + py * sn) * rx_inv;
+                let ly = (-qx * sn + py * cs) * ry_inv;
+                let d2 = lx * lx + ly * ly;
+                if d2 < 3.6 {
+                    let cov = (-falloff * d2).exp();
+                    // лёгкое уплотнение сердцевины, чтобы снежинка читалась как снежная пылинка, а не туманное пятно
+                    let crisp = cov * (0.78 + 0.22 * (-d2 * 2.2).exp());
+                    if crisp > 0.02 {
+                        Self::over(&mut px[row + x as usize], c, a * crisp.min(1.0));
                     }
-                }
-                if cov > 0.025 {
-                    Self::over(&mut px[row + x as usize], c, a * cov.min(1.0));
                 }
             }
         }
@@ -309,13 +295,14 @@ impl Rng {
     }
 }
 
-/// Снежный комочек: мягкая пушистая форма из нескольких микро-комочков,
-/// без «звёздочек». У каждой снежинки своя скорость, форма, вращение и покачивание.
+/// Натуральная снежная пылинка / лёгкий хлоп: без звёздочек и грубых «комков».
+/// У каждой своя глубина, вытянутость, скорость, покачивание и взаимодействие с верхним краем окон.
 struct Flake {
     x: f32,
     y: f32,
-    /// базовый радиус комочка
     r: f32,
+    /// лёгкая овальность (1.0…1.28), чтобы форма не была идеально круглой
+    aspect: f32,
     vy: f32,
     sway: f32,
     freq: f32,
@@ -326,11 +313,11 @@ struct Flake {
     a: f32,
     rot: f32,
     spin: f32,
-    /// мягкость края (дальние — чуть суше, ближние — пушистее)
     soft: f32,
-    /// до 3 смещённых суб-комочков (dx, dy, scale)
-    puffs: [(f32, f32, f32); 3],
-    puff_count: u8,
+    /// может ли осесть на верхний край окна (да — для среднего и переднего слоя)
+    lands: bool,
+    /// оставшееся время таяния/оседания после касания окна (None — ещё летит)
+    landed: Option<f32>,
 }
 
 const SNOW: [f32; 3] = [0.95, 0.975, 1.0];
@@ -581,7 +568,7 @@ impl Scene {
     }
 
     fn target_flakes(&self) -> usize {
-        ((self.w * self.h) / (1920.0 * 1080.0) * 62.0) as usize
+        ((self.w * self.h) / (1920.0 * 1080.0) * 85.0) as usize
     }
 
     /// Нужна ли полноэкранная картинка (иначе хватит полосы у панели задач).
@@ -591,72 +578,81 @@ impl Scene {
 
     fn spawn_flake(&mut self) -> Flake {
         let s = self.s;
-        // Распределение по глубине: много мелких «комочков» вдалеке, изредка крупные пушистые вблизи.
-        let k = self.rng.next().powf(1.85);
-        let r = (1.15 + 3.25 * k) * s * self.rng.range(0.85, 1.15);
-        let spin = self.rng.range(0.2, 1.1) * if self.rng.next() < 0.5 { -1.0 } else { 1.0 };
-        let puff_count = if k < 0.25 {
-            1
-        } else if k < 0.72 {
-            2
-        } else {
-            3
-        };
-        let mut puffs = [(0.0, 0.0, 0.6); 3];
-        for p in puffs.iter_mut().take(puff_count as usize) {
-            let ang = self.rng.range(0.0, std::f32::consts::TAU);
-            let dist = self.rng.range(0.35, 0.85);
-            let sc = self.rng.range(0.45, 0.85);
-            *p = (ang.cos() * dist, ang.sin() * dist, sc);
-        }
+        // Распределение по глубине: много мелких чётких пылинок вдалеке,
+        // меньше средних и редкие мягкие ближние снежинки.
+        let k = self.rng.next().powf(1.9);
+        let r = (0.95 + 2.45 * k) * s * self.rng.range(0.85, 1.15);
+        let aspect = self.rng.range(1.0, 1.28);
+        let spin = self.rng.range(0.25, 1.25) * if self.rng.next() < 0.5 { -1.0 } else { 1.0 };
+        let lands = k > 0.22 && self.rng.next() < 0.65;
         Flake {
             x: self.rng.range(-40.0, self.w + 40.0),
-            y: self.rng.range(-26.0 * s, -6.0),
+            y: self.rng.range(-24.0 * s, -4.0),
             r,
-            vy: (18.0 + 46.0 * k) * s * self.rng.range(0.82, 1.18),
-            sway: self.rng.range(9.0, 32.0) * s,
-            freq: self.rng.range(0.12, 0.42),
+            aspect,
+            vy: (22.0 + 48.0 * k) * s * self.rng.range(0.82, 1.18),
+            sway: self.rng.range(9.0, 30.0) * s,
+            freq: self.rng.range(0.14, 0.44),
             phase: self.rng.range(0.0, std::f32::consts::TAU),
-            flutter_freq: self.rng.range(0.45, 1.15),
+            flutter_freq: self.rng.range(0.50, 1.25),
             flutter_phase: self.rng.range(0.0, std::f32::consts::TAU),
-            drift: self.rng.range(-7.0, 7.0) * s,
-            a: 0.34 + 0.52 * k * self.rng.range(0.85, 1.05),
+            drift: self.rng.range(-6.0, 6.0) * s,
+            a: 0.36 + 0.50 * k * self.rng.range(0.86, 1.05),
             rot: self.rng.range(0.0, std::f32::consts::TAU),
             spin,
-            soft: (0.65 + 0.55 * k) * s,
-            puffs,
-            puff_count,
+            soft: (0.50 + 0.55 * k) * s,
+            lands,
+            landed: None,
         }
     }
 
-    fn step(&mut self, dt: f32, snowing: bool) {
+    fn step(&mut self, dt: f32, snowing: bool, spans: &[WinSpan]) {
         self.t += dt;
         let s = self.s;
         let target = self.target_flakes();
         if snowing && self.flakes.len() < target {
-            // снегопад начинается постепенно, случайными порциями
-            let rate = target as f32 * dt / 4.2;
+            // снегопад начинается плавно
+            let rate = target as f32 * dt / 3.8;
             let n = (rate.ceil() as usize).min(target - self.flakes.len());
             for _ in 0..n {
                 let f = self.spawn_flake();
                 self.flakes.push(f);
             }
         }
-        // Живой порывистый ветер (многослойный шум, без зацикленной синусоиды)
+        // Живой порывистый ветер (многослойный шум)
         let gust = (vnoise1(self.t * 0.14, self.session_seed ^ 0x11) - 0.5) * 28.0
             + (vnoise1(self.t * 0.41, self.session_seed ^ 0x37) - 0.5) * 14.0;
         let wind = gust * s;
         let (w, h, t) = (self.w, self.h, self.t);
         self.flakes.retain_mut(|f| {
-            let near = (0.35 + f.r / (4.4 * s)).clamp(0.35, 1.25);
-            // лёгкое «плавание» по вертикали, как у настоящего пушистого снега
-            let bob = 1.0 + 0.14 * (t * f.flutter_freq + f.flutter_phase).sin();
+            // Если снежинка уже коснулась верхнего края окна — мягко оседает и растворяется в сугробе
+            if let Some(left) = f.landed.as_mut() {
+                *left -= dt;
+                f.y += 1.8 * s * dt;
+                return *left > 0.0;
+            }
+            let prev_y = f.y;
+            let near = (0.35 + f.r / (3.4 * s)).clamp(0.35, 1.25);
+            let bob = 1.0 + 0.12 * (t * f.flutter_freq + f.flutter_phase).sin();
             f.y += f.vy * bob * dt;
             f.rot += f.spin * dt;
             let sway_v = f.sway * f.freq * std::f32::consts::TAU * (f.freq * std::f32::consts::TAU * t + f.phase).cos() * 0.28;
-            let flutter_v = (t * f.flutter_freq * 1.7 + f.flutter_phase).sin() * 6.5 * s * near;
+            let flutter_v = (t * f.flutter_freq * 1.7 + f.flutter_phase).sin() * 6.0 * s * near;
             f.x += (wind * near + f.drift + sway_v + flutter_v) * dt;
-            f.y < h + 30.0 && f.x > -90.0 && f.x < w + 90.0
+            // Проверяем посадку на видимый верхний край любого окна (попадание в отрезок сугроба)
+            if f.lands && !spans.is_empty() && f.y > 0.0 {
+                for sp in spans {
+                    if sp.alpha > 0.2 && f.x >= sp.l + 4.0 * s && f.x <= sp.r - 4.0 * s {
+                        let hit_y = sp.top - 2.6 * s;
+                        if prev_y <= hit_y && f.y >= hit_y {
+                            f.y = hit_y;
+                            f.landed = Some(0.45);
+                            return true;
+                        }
+                    }
+                }
+            }
+            f.y < h + 24.0 && f.x > -80.0 && f.x < w + 80.0
         });
     }
 
@@ -668,18 +664,21 @@ impl Scene {
             self.draw_win_snow(cv, spans);
         }
         for f in &self.flakes {
-            // мягкое появление сверху и растворение у низа экрана
-            let fade = smooth(0.0, 72.0 * s, f.y) * (1.0 - smooth(h * 0.80, h, f.y));
+            let fade = if let Some(left) = f.landed {
+                // плавное оседание и таяние на сугробе
+                (left / 0.45).clamp(0.0, 1.0)
+            } else {
+                smooth(0.0, 64.0 * s, f.y) * (1.0 - smooth(h * 0.80, h, f.y))
+            };
             if fade <= 0.01 {
                 continue;
             }
-            let a = (f.a * fade).min(0.95);
-            // лёгкий рассеянный ореол у крупных ближних комочков
-            if f.r > 2.2 * s {
-                cv.blob(f.x, f.y, f.r * 1.45, SNOW, 0.075 * a);
+            let a = (f.a * fade).min(0.92);
+            let r = if f.landed.is_some() { f.r * (0.85 + 0.35 * (1.0 - fade)) } else { f.r };
+            if r > 2.2 * s && f.landed.is_none() {
+                cv.blob(f.x, f.y, r * 1.4, SNOW, 0.055 * a);
             }
-            let n = (f.puff_count as usize).min(f.puffs.len());
-            cv.snow_clump(f.x, f.y, f.r, f.rot, &f.puffs[..n], f.soft, SNOW, a);
+            cv.snow_dot(f.x, f.y, r, f.rot, f.aspect, f.soft, SNOW, a);
         }
         if garland {
             self.draw_garland(cv);
@@ -1015,7 +1014,6 @@ fn run() {
         }
         let dt = last.elapsed().as_secs_f32().min(0.1);
         last = Instant::now();
-        sc.step(dt, snowing);
         let (island_hwnd, island_rect) = ISLAND.lock().map(|v| *v).unwrap_or((0, None));
         let own_pid = std::process::id();
         let (spans, any_moving) = if want.win_snow {
@@ -1036,6 +1034,7 @@ fn run() {
             seeded = false;
             (&[][..], false)
         };
+        sc.step(dt, snowing, spans);
         let full = sc.needs_full(snowing);
         if !full && !want.garland && spans.is_empty() {
             if any_moving {
@@ -1177,19 +1176,34 @@ mod tests {
     #[test]
     fn snow_starts_gently_and_clears() {
         let mut sc = Scene::new(400, 300, 260);
-        sc.step(1.0 / 25.0, true);
+        sc.step(1.0 / 25.0, true, &[]);
         assert!(sc.flakes.len() < sc.target_flakes().max(2), "снегопад начинается постепенно");
         for _ in 0..25 * 20 {
-            sc.step(1.0 / 25.0, true);
+            sc.step(1.0 / 25.0, true, &[]);
         }
         assert!(!sc.flakes.is_empty());
         assert!(sc.flakes.len() <= sc.target_flakes());
         // снег выключили — снежинки долетают и окно может сжаться до полосы гирлянды
         for _ in 0..25 * 120 {
-            sc.step(1.0 / 25.0, false);
+            sc.step(1.0 / 25.0, false, &[]);
         }
         assert!(sc.flakes.is_empty());
         assert!(!sc.needs_full(false));
+    }
+
+    #[test]
+    fn flake_lands_on_window_top() {
+        let mut sc = Scene::new(800, 600, 560);
+        let span = WinSpan { id: 1, win_l: 100.0, win_r: 500.0, top: 200.0, l: 108.0, r: 492.0, alpha: 1.0 };
+        let mut f = sc.spawn_flake();
+        f.x = 300.0;
+        f.y = 195.0;
+        f.vy = 60.0;
+        f.lands = true;
+        f.landed = None;
+        sc.flakes.push(f);
+        sc.step(0.1, false, &[span]);
+        assert!(sc.flakes[0].landed.is_some(), "снежинка должна осесть на верхнем крае окна");
     }
 
     #[test]

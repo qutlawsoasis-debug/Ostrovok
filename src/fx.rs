@@ -626,19 +626,16 @@ float snowLayer(vec2 lp, float glassH, float t, float cellW, float minR, float m
         // мягкий расфокусированный комочек на переднем плане
         alpha = exp(-1.9 * u * u) * smoothstep(1.65, 0.65, u) * (0.65 + 0.35 * sin(t * 1.8 + r4 * 6.28318));
     } else if (clump) {
-        // мягкий нерегулярный комочек из 3 смещённых пушистых капель-пылинок (без «звёздочек»)
+        // деликатная слегка овальная снежная пылинка с плотной мягкой сердцевиной (без звёздочек и «гантелей»)
         float ang = t * mix(-1.2, 1.2, r4) + r2 * 6.28318;
         float ca = cos(ang);
         float sa = sin(ang);
-        vec2 rp = vec2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca) / max(rad, 0.3);
-        float d0 = dot(rp, rp);
-        vec2 o1 = vec2(mix(0.32, 0.68, r5), mix(-0.35, 0.35, r1));
-        vec2 o2 = vec2(mix(-0.62, -0.26, r3), mix(-0.42, 0.42, r4));
-        float d1 = dot(rp - o1, rp - o1) / mix(0.36, 0.68, r2);
-        float d2 = dot(rp - o2, rp - o2) / mix(0.30, 0.56, r5);
-        float soft = max(exp(-2.1 * d0), max(exp(-2.3 * d1) * 0.82, exp(-2.4 * d2) * 0.72));
-        alpha = smoothstep(0.05, 0.85, soft);
-        glint = smoothstep(0.75, 1.0, soft) * max(0.0, sin(t * 3.1 + r3 * 6.28318 + cycleIdx)) * 0.45;
+        float asp = mix(1.0, 1.28, r5);
+        vec2 rp = vec2((dp.x * ca - dp.y * sa) / (max(rad, 0.3) * asp), (dp.x * sa + dp.y * ca) / max(rad, 0.3));
+        float d2 = dot(rp, rp);
+        float base = exp(-2.15 * d2);
+        alpha = base * (0.78 + 0.22 * exp(-2.2 * d2));
+        glint = smoothstep(0.60, 0.0, sqrt(d2)) * max(0.0, sin(t * 3.1 + r3 * 6.28318 + cycleIdx)) * 0.35;
     } else {
         // мелкий дальний снежный шарик
         alpha = exp(-2.2 * u * u);
