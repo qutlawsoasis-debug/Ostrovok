@@ -4615,12 +4615,14 @@ impl App {
             }
         }
 
-        // ── нижняя карточка: микшер программ
+        // ── нижняя карточка: компактный микшер программ (круглые роллеры с иконками)
         ui.add_space(gap);
         let list = ui.available_rect_before_wrap();
-        let list = Rect::from_min_max(list.min, pos2(list.right(), (list.top() + 162.0).max(list.bottom())));
+        let list_bot = list.bottom().max(list.top() + 80.0);
+        let list = Rect::from_min_max(list.min, pos2(list.right(), list_bot));
         glass_chip(&p, list, R_CARD, 0.55);
         p.text(pos2(list.left() + 14.0, list.top() + 16.0), Align2::LEFT_CENTER, "МИКШЕР ПРОГРАММ", semi(10.5), dim());
+        p.text(pos2(list.right() - 14.0, list.top() + 16.0), Align2::RIGHT_CENTER, "колесо / тянуть · клик — мут", FontId::proportional(10.0), dim());
         let inner = Rect::from_min_max(pos2(list.left() + 10.0, list.top() + 28.0), pos2(list.right() - 10.0, list.bottom() - 8.0));
         if self.mixer.is_empty() {
             empty_at(&p, inner.center(), "\u{E767}", "Тишина", "Сейчас ни одна программа не выводит звук");
@@ -4629,41 +4631,89 @@ impl App {
         let (mut set, mut mute): (Option<(usize, f32)>, Option<usize>) = (None, None);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         egui::ScrollArea::vertical().id_salt("audio-mixer").auto_shrink([false, false]).show(&mut child, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
             let mix_ctx = ui.ctx().clone();
             let mix_paths: Vec<String> = self.mixer.iter().map(|a| a.path.clone()).collect();
             let mix_icons: Vec<_> = mix_paths.iter().map(|p| self.request_icon(&mix_ctx, p)).collect();
-            for i in 0..self.mixer.len() {
-                let app = &self.mixer[i];
-                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 36.0), Sense::hover());
+            let tile_w = 82.0_f32;
+            let tile_h = (inner.height() - 2.0).clamp(84.0, 96.0);
+            let tile_gap = 8.0_f32;
+            let avail_w = (ui.available_width() - 2.0).max(tile_w);
+            let cols = ((avail_w + tile_gap) / (tile_w + tile_gap)).floor().max(1.0) as usize;
+            let cell_w = (avail_w - tile_gap * (cols as f32 - 1.0)) / cols as f32;
+            let rows = (self.mixer.len() + cols - 1) / cols;
+            ui.spacing_mut().item_spacing.y = 6.0;
+            for r_idx in 0..rows {
+                let (row_r, _) = ui.allocate_exact_size(vec2(avail_w, tile_h), Sense::hover());
                 let p = ui.painter();
-                if i > 0 {
-                    p.line_segment([pos2(row.left() + 36.0, row.top()), pos2(row.right(), row.top())], Stroke::new(1.0_f32, rgba(255, 255, 255, 14)));
-                }
-                let icon_r = Rect::from_center_size(pos2(row.left() + 14.0, row.center().y), vec2(22.0, 22.0));
-                let resp = ui.interact(icon_r.expand(6.0), ui.id().with(("mix-mute", &mix_paths[i])), Sense::click()).on_hover_text(if app.muted { "Включить звук программы" } else { "Заглушить программу" });
-                let icon = &mix_icons[i];
-                match icon {
-                    Some(tex) => rounded_image(p, tex, icon_r, 0.0),
-                    None => {
-                        let letter: String = app.name.chars().take(1).collect();
-                        p.text(icon_r.center(), Align2::CENTER_CENTER, letter, semi(14.0), fg());
+                for c_idx in 0..cols {
+                    let i = r_idx * cols + c_idx;
+                    if i >= self.mixer.len() {
+                        break;
                     }
-                }
-                if app.muted {
-                    p.line_segment([icon_r.left_bottom(), icon_r.right_top()], Stroke::new(2.5_f32, red));
-                }
-                if resp.clicked() {
-                    mute = Some(i);
-                }
-                p.with_clip_rect(Rect::from_min_max(pos2(row.left() + 36.0, row.top()), pos2(row.left() + 190.0, row.bottom())))
-                    .text(pos2(row.left() + 36.0, row.center().y), Align2::LEFT_CENTER, &app.name, semi(12.5), if app.active { fg() } else { dim() });
-                p.text(pos2(row.right() - 2.0, row.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", app.level * 100.0), FontId::proportional(11.5), dim());
-                let mut v = app.level;
-                let track = Rect::from_min_max(pos2(row.left() + 200.0, row.center().y - 6.0), pos2(row.right() - 44.0, row.center().y + 6.0));
-                let tone = if app.active { accent() } else { Color32::from_rgb(150, 150, 166) };
-                if slim_slider(ui, ui.id().with(("mix", &mix_paths[i])), track, &mut v, tone, app.muted) {
-                    set = Some((i, v));
+                    let app = &self.mixer[i];
+                    let tile = Rect::from_min_size(pos2(row_r.left() + c_idx as f32 * (cell_w + tile_gap), row_r.top()), vec2(cell_w, tile_h));
+                    let resp = ui
+                        .interact(tile, ui.id().with(("mix-dial", &mix_paths[i])), Sense::click_and_drag())
+                        .on_hover_text(format!(
+                            "{} — {:.0}%{}\nКолесо / тянуть вверх-вниз — громкость · клик — мут",
+                            app.name,
+                            app.level * 100.0,
+                            if app.muted { " (без звука)" } else { "" }
+                        ));
+                    let mut v = app.level;
+                    if resp.dragged() {
+                        let dy = ui.input(|inp| inp.pointer.delta().y);
+                        if dy != 0.0 {
+                            v = (app.level - dy / 92.0).clamp(0.0, 1.0);
+                        }
+                    } else if resp.clicked() {
+                        mute = Some(i);
+                    } else if resp.hovered() {
+                        let (wheel, shift) = ui.input(|inp| (inp.raw_scroll_delta.y, inp.modifiers.shift));
+                        if wheel != 0.0 {
+                            let step = if shift { 0.01 } else { 0.05 };
+                            v = (app.level + wheel.signum() * step).clamp(0.0, 1.0);
+                        }
+                    }
+                    if (v - app.level).abs() > 0.002 {
+                        set = Some((i, v));
+                    }
+                    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.10);
+                    let fill_a = if app.muted { 8.0 + 10.0 * hot } else { 6.0 + 14.0 * hot };
+                    p.rect_filled(tile, Rounding::same(12.0), rgba(255, 255, 255, fill_a as u8));
+
+                    let radius = 22.5_f32;
+                    let center = pos2(tile.center().x, tile.top() + 30.0);
+                    let tone = if app.muted {
+                        Color32::from_rgb(120, 120, 134)
+                    } else if app.active {
+                        accent()
+                    } else {
+                        Color32::from_rgb(176, 180, 194)
+                    };
+                    ring(p, center, radius, 3.6 + 0.9 * hot, v, tone);
+                    let ang = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * v;
+                    let knob_col = if app.muted { Color32::from_rgb(170, 170, 184) } else { Color32::WHITE };
+                    p.circle_filled(center + vec2(ang.cos(), ang.sin()) * radius, 2.8 + 0.8 * hot, knob_col);
+
+                    let icon_r = Rect::from_center_size(center, vec2(22.0, 22.0));
+                    match &mix_icons[i] {
+                        Some(tex) => rounded_image(p, tex, icon_r, 4.0),
+                        None => {
+                            let letter: String = app.name.chars().take(1).collect();
+                            p.text(center, Align2::CENTER_CENTER, letter, semi(13.0), if app.muted { dim() } else { fg() });
+                        }
+                    }
+                    if app.muted {
+                        p.circle_filled(center, radius - 3.5, rgba(16, 18, 24, 130));
+                        p.line_segment([icon_r.left_bottom().lerp(icon_r.center(), 0.15), icon_r.right_top().lerp(icon_r.center(), 0.15)], Stroke::new(2.2_f32, red));
+                    }
+
+                    let name_col = if app.muted { dim() } else if app.active { fg() } else { mix(dim(), fg(), 0.72) };
+                    let pct_text = if app.muted { "мут".to_string() } else { format!("{:.0}%", v * 100.0) };
+                    let pct_col = if app.muted { red } else { dim() };
+                    p.text(pos2(tile.center().x, tile.top() + 65.0), Align2::CENTER_CENTER, fit_text(p, &app.name, semi(10.5), cell_w - 8.0), semi(10.5), name_col);
+                    p.text(pos2(tile.center().x, tile.top() + 79.0), Align2::CENTER_CENTER, pct_text, FontId::proportional(9.5), pct_col);
                 }
             }
         });
