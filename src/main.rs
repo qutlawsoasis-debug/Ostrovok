@@ -6882,11 +6882,10 @@ impl eframe::App for App {
         let island_rect = if invisible || self.hidden {
             None
         } else {
-            let pad_x = ear * ppp;
             Some([
-                want[0] + (rect.left() * ppp - pad_x).round() as i32,
+                want[0] + (rect.left() * ppp).round() as i32,
                 want[1] + (rect.top() * ppp).round() as i32,
-                want[0] + (rect.right() * ppp + pad_x).round() as i32,
+                want[0] + (rect.right() * ppp).round() as i32,
                 want[1] + (rect.bottom() * ppp).round() as i32,
             ])
         };

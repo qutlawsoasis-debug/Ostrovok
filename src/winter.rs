@@ -243,34 +243,43 @@ impl Canvas {
         if a <= 0.004 || r <= 0.2 {
             return;
         }
-        let reach = r * 2.3 + soft + 1.0;
+        let reach = r * 1.9 + soft + 0.5;
         let Some(b) = self.clip(cx - reach, cy - reach, cx + reach, cy + reach) else { return };
         self.mark(b);
         let (sn, cs) = rot.sin_cos();
         let (w, oy) = (self.w as usize, self.oy as f32);
         let px = self.pixels();
-        let soft_inv = 1.0 / (soft.max(0.55) * soft.max(0.55));
+        let r2_inv = 1.0 / (r * r).max(0.15);
+        let soft_pad = soft.max(0.55) * soft.max(0.55) * 0.12;
+        // заранее считаем повёрнутые смещения и радиусы суб-комочков (1 раз на снежинку)
+        let mut pre = [(0.0f32, 0.0f32, 1.0f32, 1.0f32); 3];
+        let np = puffs.len().min(3);
+        for (i, &(ox, oy_p, sc)) in puffs.iter().take(np).enumerate() {
+            let rx = (ox * cs - oy_p * sn) * r;
+            let ry = (ox * sn + oy_p * cs) * r;
+            let pr = (r * sc).max(0.45);
+            pre[i] = (rx, ry, 1.0 / (pr * pr + soft_pad), 0.72 + 0.28 * sc);
+        }
         for y in b[1]..b[3] {
             let py = y as f32 + oy + 0.5 - cy;
+            let row = y as usize * w;
             for x in b[0]..b[2] {
                 let qx = x as f32 + 0.5 - cx;
-                // мягкая пушистая основа
-                let d0 = (qx * qx + py * py) / (r * r).max(0.15);
-                let mut cov = (-1.9 * d0).exp();
-                // смещённые суб-комочки (вращаются вместе со снежинкой)
-                for &(ox, oy_p, sc) in puffs {
-                    let rx = (ox * cs - oy_p * sn) * r;
-                    let ry = (ox * sn + oy_p * cs) * r;
-                    let pr = (r * sc).max(0.45);
+                let d0 = (qx * qx + py * py) * r2_inv;
+                let mut cov = if d0 < 4.5 { (-1.9 * d0).exp() } else { 0.0 };
+                for &(rx, ry, inv_pr2, wt) in &pre[..np] {
                     let dx = qx - rx;
                     let dy = py - ry;
-                    let t2 = (dx * dx + dy * dy) / (pr * pr + soft_inv.recip() * 0.12);
-                    if t2 < 4.5 {
-                        cov = cov.max((-2.0 * t2).exp() * (0.72 + 0.28 * sc));
+                    let t2 = (dx * dx + dy * dy) * inv_pr2;
+                    if t2 < 4.2 {
+                        let v = (-2.0 * t2).exp() * wt;
+                        if v > cov {
+                            cov = v;
+                        }
                     }
                 }
                 if cov > 0.025 {
-                    Self::over(&mut px[y as usize * w + x as usize], c, a * cov.min(1.0));
+                    Self::over(&mut px[row + x as usize], c, a * cov.min(1.0));
                 }
             }
         }
@@ -705,9 +714,20 @@ impl Scene {
                     continue;
                 }
                 let lx = fx - sp.win_l;
-                // плавный сход на нет к настоящим скруглённым углам окна
+                // плавный сход на нет к краям окна и к месту стыка с островком/другим окном
                 let end_taper = smooth(sp.win_l + 4.0 * s, sp.win_l + 26.0 * s, fx)
                     * (1.0 - smooth(sp.win_r - 26.0 * s, sp.win_r - 4.0 * s, fx));
+                let span_taper_l = if (sp.l - (sp.win_l + 8.0)).abs() > 1.5 {
+                    smooth(sp.l, sp.l + 14.0 * s, fx)
+                } else {
+                    1.0
+                };
+                let span_taper_r = if (sp.r - (sp.win_r - 8.0)).abs() > 1.5 {
+                    1.0 - smooth(sp.r - 14.0 * s, sp.r, fx)
+                } else {
+                    1.0
+                };
+                let end_taper = end_taper * span_taper_l * span_taper_r;
                 if end_taper <= 0.01 {
                     continue;
                 }
@@ -940,7 +960,14 @@ fn run() {
     let mut game_any = false;
     let mut motion: std::collections::HashMap<u64, ([i32; 4], Option<Instant>)> = std::collections::HashMap::new();
     let mut seeded = false;
+    let mut cached_spans: Vec<WinSpan> = Vec::new();
+    let mut cached_moving = false;
+    let mut spans_at = Instant::now() - Duration::from_secs(1);
+    let mut z_at = Instant::now() - Duration::from_secs(1);
+    let mut z_hwnd: isize = 0;
+    let mut prev_island_rect: Option<[i32; 4]> = None;
     loop {
+        let frame_start = Instant::now();
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -992,11 +1019,22 @@ fn run() {
         let (island_hwnd, island_rect) = ISLAND.lock().map(|v| *v).unwrap_or((0, None));
         let own_pid = std::process::id();
         let (spans, any_moving) = if want.win_snow {
-            collect_window_spans(mon, own_pid, island_rect, &mut motion, &mut seeded, Instant::now())
+            let need_scan = cached_moving || island_rect != prev_island_rect || spans_at.elapsed() >= Duration::from_millis(80);
+            if need_scan {
+                let (s, m) = collect_window_spans(mon, own_pid, island_rect, &mut motion, &mut seeded, Instant::now());
+                cached_spans = s;
+                cached_moving = m;
+                spans_at = Instant::now();
+                prev_island_rect = island_rect;
+            }
+            (cached_spans.as_slice(), cached_moving)
         } else {
             motion.clear();
+            cached_spans.clear();
+            cached_moving = false;
+            prev_island_rect = None;
             seeded = false;
-            (Vec::new(), false)
+            (&[][..], false)
         };
         let full = sc.needs_full(snowing);
         if !full && !want.garland && spans.is_empty() {
@@ -1034,7 +1072,7 @@ fn run() {
                 min_y = min_y.min(((line as f32 - 42.0 * sc.s) as i32).max(0));
                 max_y = max_y.max(((line as f32 + 12.0 * sc.s) as i32).min(h));
             }
-            for sp in &spans {
+            for sp in spans {
                 min_y = min_y.min(((sp.top - 12.0 * sc.s) as i32).max(0));
                 max_y = max_y.max(((sp.top + 10.0 * sc.s) as i32).min(h));
             }
@@ -1064,7 +1102,7 @@ fn run() {
             std::thread::sleep(Duration::from_millis(1000));
             continue;
         };
-        sc.draw(cv, want.garland, &spans);
+        sc.draw(cv, want.garland, spans);
         unsafe {
             let screen = GetDC(None);
             let pt = POINT { x: mon[0], y: mon[1] + oy };
@@ -1073,29 +1111,31 @@ fn run() {
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
             let _ = UpdateLayeredWindow(win, screen, Some(&pt), Some(&size), cv.dc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA);
             ReleaseDC(None, screen);
-            if !shown {
+            let just_shown = !shown;
+            if just_shown {
                 let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
                 shown = true;
             }
             // Всегда держим зимнее окно строго ПОД островком (чтобы не было «бутерброда»:
-            // окно -> островок -> снег), но поверх обычных программ.
-            if island_hwnd != 0 {
+            // окно -> островок -> снег), но не дёргаем SetWindowPos каждый кадр — это тормозило DWM.
+            if island_hwnd != 0 && (just_shown || island_hwnd != z_hwnd || z_at.elapsed() >= Duration::from_millis(350)) {
                 let ih = HWND(island_hwnd as *mut _);
                 if IsWindow(ih).as_bool() {
                     let _ = SetWindowPos(win, ih, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
+                z_hwnd = island_hwnd;
+                z_at = Instant::now();
             }
         }
-        let frame = if any_moving {
+        let frame = if any_moving || full {
+            // 60 fps при падающем снеге или движении окна
             Duration::from_millis(16)
-        } else if full {
-            Duration::from_millis(50)
         } else if !spans.is_empty() {
-            Duration::from_millis(65)
+            Duration::from_millis(50)
         } else {
-            Duration::from_millis(80)
+            Duration::from_millis(65)
         };
-        std::thread::sleep(frame.saturating_sub(last.elapsed()));
+        std::thread::sleep(frame.saturating_sub(frame_start.elapsed()));
     }
 }
 
