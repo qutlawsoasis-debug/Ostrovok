@@ -5659,13 +5659,18 @@ impl App {
                     if ny {
                         div(ui);
                         let mut snow = !self.cfg.ny_no_snow;
-                        if switch_row(ui, &mut snow, "Снег на экране", "в играх выключается сам") {
+                        let snow_sub = if snow && self.cfg.ny_desk {
+                            "сейчас только на рабочем столе"
+                        } else {
+                            "в играх выключается сам"
+                        };
+                        if switch_row(ui, &mut snow, "Снег на экране", snow_sub) {
                             self.cfg.ny_no_snow = !snow;
                             self.cfg.save();
                         }
                         if snow {
                             div(ui);
-                            if switch_row(ui, &mut self.cfg.ny_desk, "Только на рабочем столе", "") {
+                            if switch_row(ui, &mut self.cfg.ny_desk, "Только на рабочем столе", "поверх окон снег не идёт") {
                                 self.cfg.save();
                             }
                         }
@@ -5850,14 +5855,6 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         bx -= quit_w + 6.0;
-        let tip_w = 88.0;
-        let tr = Rect::from_min_max(pos2(bx - tip_w, foot.top()), pos2(bx, foot.bottom()));
-        let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(tr));
-        if action_btn(&mut tui, ui.id().with("set-tips"), "Подсказки", tip_w, 28.0, true, false).on_hover_text("Ещё раз показать, что умеет остров").clicked() {
-            self.intro = Some((0, Instant::now() + Duration::from_millis(600)));
-            self.mode = Mode::Pill;
-        }
-        bx -= tip_w + 6.0;
         let upd_w = 152.0;
         let ur = Rect::from_min_max(pos2(bx - upd_w, foot.top()), pos2(bx, foot.bottom()));
         let mut uui = ui.new_child(egui::UiBuilder::new().max_rect(ur));
