@@ -112,6 +112,24 @@ pub struct Settings {
     /// яркость обводки/канта островка в % (None — стандарт 100%, иначе 0…200)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rim_pct: Option<u8>,
+    /// виджет рабочего стола: часы и дата
+    #[serde(default)]
+    pub w_clock: bool,
+    /// виджет рабочего стола: мини-плеер
+    #[serde(default)]
+    pub w_music: bool,
+    /// виджет рабочего стола: система (CPU/RAM/диск)
+    #[serde(default)]
+    pub w_sys: bool,
+    /// показывать виджеты поверх обычных окон
+    #[serde(default)]
+    pub w_on_top: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w_clock_pos: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w_music_pos: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub w_sys_pos: Option<[i32; 2]>,
     /// закреплённые записи буфера обмена — переживают перезапуск
     #[serde(default)]
     pub pins: Vec<String>,

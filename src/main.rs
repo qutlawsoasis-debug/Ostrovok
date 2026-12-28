@@ -18,6 +18,7 @@ mod sys;
 mod weather;
 mod free;
 mod winter;
+mod widgets;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Id, Pos2, Rect, RichText, Rounding, Sense, Stroke, Vec2};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -2407,6 +2408,56 @@ impl App {
                 win_snow: !self.cfg.ny_no_win_snow && test_ny.as_deref() != Some("garland"),
                 garland: !self.cfg.ny_no_garland,
                 at: (ix, iy),
+            });
+        }
+        // виджеты рабочего стола (часы, мини-плеер, система)
+        {
+            let moved = widgets::take_moves();
+            if !moved.is_empty() {
+                for (k, pos) in moved {
+                    match k {
+                        widgets::Kind::Clock => self.cfg.w_clock_pos = Some(pos),
+                        widgets::Kind::Music => self.cfg.w_music_pos = Some(pos),
+                        widgets::Kind::Sys => self.cfg.w_sys_pos = Some(pos),
+                    }
+                }
+                self.cfg.save();
+            }
+            let acc = accent();
+            let (title, artist, playing, prog) = if let Some(m) = &self.media_now {
+                let p = if m.dur > 0.0 {
+                    let cur = if m.playing { m.pos + m.at.elapsed().as_secs_f64() } else { m.pos };
+                    (cur / m.dur).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                (m.title.clone(), m.artist.clone(), m.playing, p)
+            } else {
+                (String::new(), String::new(), false, 0.0)
+            };
+            let bg = glass_rgb();
+            let alpha = (0.58 + 0.34 * (1.0 - self.clearness() as f32 / 100.0)).clamp(0.50, 0.94);
+            widgets::set(widgets::State {
+                clock: self.cfg.w_clock,
+                music: self.cfg.w_music,
+                sys: self.cfg.w_sys,
+                on_top: self.cfg.w_on_top,
+                clock_pos: self.cfg.w_clock_pos.unwrap_or([36, 90]),
+                music_pos: self.cfg.w_music_pos.unwrap_or([36, 212]),
+                sys_pos: self.cfg.w_sys_pos.unwrap_or([36, 322]),
+                accent: [acc.r(), acc.g(), acc.b()],
+                bg,
+                alpha,
+                radius: self.panel_radius().min(22.0),
+                track_title: title,
+                track_artist: artist,
+                track_playing: playing,
+                track_progress: prog,
+                cpu: self.stats.cpu,
+                ram_used: self.stats.mem_used,
+                ram_total: self.stats.mem_total,
+                disk_free: self.stats.disk_free,
+                disk_total: self.stats.disk_total,
             });
         }
         // пробуждаем островок из тонкой полоски при новом сообщении или смене трека
@@ -5593,7 +5644,7 @@ impl App {
         // ── ЛЕВАЯ КОЛОНКА: Внешний вид, Зима, Установка
         let left_y;
         {
-            let rect = Rect::from_min_size(pos2(col_top.x, col_top.y), vec2(col_w, 960.0));
+            let rect = Rect::from_min_size(pos2(col_top.x, col_top.y), vec2(col_w, 1160.0));
             let mut l = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             let ui = &mut l;
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -5607,8 +5658,8 @@ impl App {
                 let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(11.0), fg()).size().x).fold(0.0, f32::max);
                 let pill_w = name_w + 18.0;
                 let pill_r = Rect::from_center_size(pos2(r.right() - pill_w * 0.5, r.center().y), vec2(pill_w, 22.0));
-                let step = 22.0;
-                let dots_right = pill_r.left() - 10.0;
+                let step = 24.0;
+                let dots_right = pill_r.left() - 18.0;
                 let dots_left = dots_right - (THEMES.len() as f32 - 1.0) * step;
                 for (i, t) in THEMES.iter().enumerate() {
                     let cx = dots_left + i as f32 * step;
@@ -5739,8 +5790,11 @@ impl App {
                         self.cfg.save();
                     }
                 }
-                let picker_r = Rect::from_center_size(pos2(if self.cfg.custom_accent.is_some() { acc_reset_r.left() - 20.0 } else { r.right() - 14.0 }, r.center().y), vec2(24.0, 20.0));
+                let picker_w = 34.0;
+                let picker_right = if self.cfg.custom_accent.is_some() { acc_reset_r.left() - 6.0 } else { r.right() };
+                let picker_r = Rect::from_min_max(pos2(picker_right - picker_w, r.center().y - 10.0), pos2(picker_right, r.center().y + 10.0));
                 let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(picker_r));
+                pui.spacing_mut().interact_size = vec2(picker_w, 20.0);
                 if pui.color_edit_button_srgb(&mut acc_rgb).changed() {
                     acc_changed = true;
                 }
@@ -5748,7 +5802,7 @@ impl App {
                 let mut px = picker_r.left() - 16.0;
                 for (pi, pc) in acc_presets.into_iter().enumerate().rev() {
                     let pr = Rect::from_center_size(pos2(px, r.center().y), vec2(16.0, 20.0));
-                    px -= 20.0;
+                    px -= 21.0;
                     let resp = ui.interact(pr, ui.id().with(("acc-pre", pi)), Sense::click());
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
                     let col = Color32::from_rgb(pc[0], pc[1], pc[2]);
@@ -5783,8 +5837,10 @@ impl App {
                         self.cfg.save();
                     }
                 }
-                let bg_picker_r = Rect::from_center_size(pos2(if self.cfg.custom_bg.is_some() { bg_reset_r.left() - 20.0 } else { r.right() - 14.0 }, r.center().y), vec2(24.0, 20.0));
+                let bg_picker_right = if self.cfg.custom_bg.is_some() { bg_reset_r.left() - 6.0 } else { r.right() };
+                let bg_picker_r = Rect::from_min_max(pos2(bg_picker_right - picker_w, r.center().y - 10.0), pos2(bg_picker_right, r.center().y + 10.0));
                 let mut bpi = ui.new_child(egui::UiBuilder::new().max_rect(bg_picker_r));
+                bpi.spacing_mut().interact_size = vec2(picker_w, 20.0);
                 if bpi.color_edit_button_srgb(&mut bg_rgb).changed() {
                     bg_changed = true;
                 }
@@ -5792,7 +5848,7 @@ impl App {
                 let mut bpx = bg_picker_r.left() - 16.0;
                 for (pi, pc) in bg_presets.into_iter().enumerate().rev() {
                     let pr = Rect::from_center_size(pos2(bpx, r.center().y), vec2(16.0, 20.0));
-                    bpx -= 20.0;
+                    bpx -= 21.0;
                     let resp = ui.interact(pr, ui.id().with(("bg-pre", pi)), Sense::click());
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
                     let col = Color32::from_rgb(pc[0] * 2 + 8, pc[1] * 2 + 8, pc[2] * 2 + 8);
@@ -5880,6 +5936,28 @@ impl App {
                     }
                 });
             }
+
+            ui.add_space(10.0);
+            head(ui, "Виджеты рабочего стола");
+            group(ui, &mut |ui| {
+                if switch_row(ui, &mut self.cfg.w_clock, "Часы и дата", "крупная типографика") {
+                    self.cfg.save();
+                }
+                div(ui);
+                if switch_row(ui, &mut self.cfg.w_music, "Мини-плеер", "трек и прогресс") {
+                    self.cfg.save();
+                }
+                div(ui);
+                if switch_row(ui, &mut self.cfg.w_sys, "Система", "CPU, RAM и диск") {
+                    self.cfg.save();
+                }
+                if self.cfg.w_clock || self.cfg.w_music || self.cfg.w_sys {
+                    div(ui);
+                    if switch_row(ui, &mut self.cfg.w_on_top, "Поверх окон", "иначе на рабочем столе") {
+                        self.cfg.save();
+                    }
+                }
+            });
 
             if !self.is_installed {
                 ui.add_space(10.0);
@@ -7861,7 +7939,15 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => 808.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 } + if self.cfg.lyrics { 32.0 } else { 0.0 },
+            Tab::Settings => {
+                // Точная высота по содержимому левой колонки + подвал (без огромной пустоты снизу)
+                let extra_ny = if !self.cfg.ny_off && !self.cfg.ny_no_snow { 38.0 } else { 0.0 };
+                let extra_ny_all = if !self.cfg.ny_off { 126.0 } else { 0.0 };
+                let extra_w = if self.cfg.w_clock || self.cfg.w_music || self.cfg.w_sys { 40.0 } else { 0.0 };
+                let extra_inst = if !self.is_installed { 60.0 } else { 0.0 };
+                let left_est: f32 = 738.0 + extra_ny + extra_ny_all + extra_w + extra_inst;
+                left_est.max(620.0)
+            }
         }
     }
 
