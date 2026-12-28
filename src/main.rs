@@ -3957,20 +3957,36 @@ impl App {
             };
             draw_stat(0, "ЭКРАН", hz_val, hz_warn, hz_tip);
 
-            let drv_warn = diag.gpu_driver_age_days.is_some_and(|a| a >= game::GPU_DRIVER_OLD_DAYS);
-            let drv_val = match diag.gpu_driver_age_days {
-                Some(d) if d >= 30 => format!("{} мес.", d / 30),
-                Some(d) if d > 0 => format!("{d} дн."),
-                Some(_) => "новый".into(),
-                None => "—".into(),
+            let drv_warn = !diag.driver_updates.is_empty();
+            let drv_val = if !diag.drivers_checked {
+                "проверяю…".into()
+            } else if !diag.driver_updates.is_empty() {
+                game::driver_count_label(diag.driver_updates.len())
+            } else if diag.drivers_check_failed {
+                "не проверено".into()
+            } else {
+                "Актуальны".into()
             };
-            let drv_tip = match (&diag.gpu_name, &diag.gpu_driver_ver, &diag.gpu_driver_date) {
-                (Some(n), Some(v), Some(dt)) => format!("{n}\nДрайвер: {v} от {dt}"),
-                (Some(n), Some(v), None) => format!("{n}\nДрайвер: {v}"),
-                (Some(n), None, _) => n.clone(),
-                _ => String::new(),
-            };
-            draw_stat(1, "ДРАЙВЕР", drv_val, drv_warn, drv_tip);
+            let mut drv_lines: Vec<String> = Vec::new();
+            if !diag.driver_updates.is_empty() {
+                drv_lines.push("Доступны обновления:".into());
+                for u in &diag.driver_updates {
+                    drv_lines.push(format!("• {}: {} ({})", u.category, u.title, u.detail));
+                }
+            } else if diag.drivers_checked && !diag.drivers_check_failed {
+                drv_lines.push("Обновлений не найдено (NVIDIA API + Windows Update)".into());
+            } else if diag.drivers_check_failed {
+                drv_lines.push("Не удалось проверить обновления онлайн".into());
+            } else {
+                drv_lines.push("Проверяю GPU, сеть, звук, чипсет…".into());
+            }
+            if !diag.installed_drivers.is_empty() {
+                drv_lines.push(String::new());
+                for d in diag.installed_drivers.iter().take(6) {
+                    drv_lines.push(format!("{}: {} ({})", d.category, d.name, d.version));
+                }
+            }
+            draw_stat(1, "ДРАЙВЕРЫ", drv_val, drv_warn, drv_lines.join("\n"));
 
             let pwr_warn = diag.power_saver || diag.on_battery;
             let pwr_val = diag.power_label.clone().unwrap_or_else(|| "—".into());

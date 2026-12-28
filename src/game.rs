@@ -43,7 +43,7 @@ pub struct Limits {
 pub const INET: Limits = Limits { ping: (60, 100), jitter: (5.0, 15.0), loss: (0.5, 2.0) };
 /// до роутера всё должно быть почти мгновенно (Wi‑Fi 2–10 мс)
 pub const GATEWAY: Limits = Limits { ping: (10, 30), jitter: (4.0, 12.0), loss: (0.5, 2.0) };
-/// Порог «старый видеодрайвер» (6 месяцев).
+/// Порог «старый видеодрайвер» (запасной, если онлайн-проверка недоступна).
 pub const GPU_DRIVER_OLD_DAYS: i64 = 180;
 /// Порог высокой загрузки ОЗУ (подкачка вызывает статтеры и хрип звука).
 pub const HIGH_RAM_PCT: u8 = 88;
@@ -53,6 +53,8 @@ pub const HIGH_BG_CPU: f32 = 0.25;
 pub const LONG_UPTIME_DAYS: u32 = 14;
 /// Частота обновления диагностики железа/настроек Windows.
 pub const DIAG_REFRESH: Duration = Duration::from_secs(30);
+/// Частота онлайн-проверки обновлений драйверов (NVIDIA API + Windows Update).
+pub const DRIVER_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// Единственные адреса, которые открывают кнопки страницы (кроме проверенного пути программы).
 pub const ALLOWED_URIS: [&str; 12] = [
@@ -124,6 +126,7 @@ pub enum Kind {
     Build,
     RefreshRate,
     GpuDriver,
+    DriverUpdate,
     AudioBtHfp,
     AudioRate,
     LowRam,
@@ -141,7 +144,23 @@ pub enum GpuVendor {
     Intel,
 }
 
-/// Реально измеренная диагностика системы для игр (реестр + Win32 API, без догадок).
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstalledDriver {
+    pub category: String,
+    pub name: String,
+    pub version: String,
+    pub date: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DriverUpdate {
+    pub category: String,
+    pub title: String,
+    pub detail: String,
+    pub uri: &'static str,
+}
+
+/// Реально измеренная диагностика системы для игр (реестр + Win32 API + проверка обновлений драйверов).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SysDiag {
     pub gpu_name: Option<String>,
@@ -149,6 +168,10 @@ pub struct SysDiag {
     pub gpu_driver_date: Option<String>,
     pub gpu_driver_age_days: Option<i64>,
     pub gpu_vendor: Option<GpuVendor>,
+    pub installed_drivers: Vec<InstalledDriver>,
+    pub driver_updates: Vec<DriverUpdate>,
+    pub drivers_checked: bool,
+    pub drivers_check_failed: bool,
     pub cur_hz: u32,
     pub max_hz: u32,
     pub mon_w: u32,
@@ -760,6 +783,7 @@ pub fn kind_glyph(k: Kind) -> &'static str {
         Kind::Build => "\u{E943}",
         Kind::RefreshRate => "\u{E7F4}",
         Kind::GpuDriver => "\u{E950}",
+        Kind::DriverUpdate => "\u{E895}",
         Kind::AudioBtHfp | Kind::AudioRate => "\u{E767}",
         Kind::LowRam => "\u{E964}",
         Kind::BgCpu => "\u{E9D9}",
@@ -783,6 +807,7 @@ pub fn kind_short(k: Kind) -> &'static str {
         Kind::Build => "сборка",
         Kind::RefreshRate => "частота экрана",
         Kind::GpuDriver => "драйвер GPU",
+        Kind::DriverUpdate => "обновление драйвера",
         Kind::AudioBtHfp => "режим гарнитуры",
         Kind::AudioRate => "частота звука",
         Kind::LowRam => "нехватка ОЗУ",
@@ -807,7 +832,8 @@ pub fn kind_hint(k: Kind) -> &'static str {
         Kind::XboxDvr => "Параметры → Игры → Клипы → выключить запись в фоновом режиме",
         Kind::Build => "Сборка занимает все ядра — FPS проседает; дождитесь конца",
         Kind::RefreshRate => "Параметры → Дисплей → Расширенные параметры дисплея → выберите максимальную частоту",
-        Kind::GpuDriver => "Скачайте свежий драйвер с официального сайта производителя видеокарты",
+        Kind::GpuDriver => "Доступен более новый драйвер видеокарты — скачайте с официального сайта",
+        Kind::DriverUpdate => "Параметры → Центр обновления Windows → Дополнительные параметры → Необязательные обновления",
         Kind::AudioBtHfp => "Выберите стерео-профиль наушников (Stereo), иначе звук 16 кГц с помехами и задержкой",
         Kind::AudioRate => "Параметры звука → свойства устройства → Формат: 24 бит / 48 000 Гц убирает хрип и статтеры",
         Kind::LowRam => "Свободной памяти почти нет — система уходит в файл подкачки, отсюда статтеры видео и звука",
@@ -883,6 +909,75 @@ pub fn is_system_proc(name: &str) -> bool {
     )
 }
 
+/// Преобразует версию драйвера из реестра Windows (`32.0.16.2147`) в версию NVIDIA (`(621, 47)`).
+pub fn nvidia_marketing_ver(win_ver: &str) -> Option<(u32, u32)> {
+    let mut parts = win_ver.trim().split('.');
+    let _ = parts.next()?;
+    let _ = parts.next()?;
+    let p3: u32 = parts.next()?.parse().ok()?;
+    let p4_str = parts.next()?;
+    let p4: u32 = p4_str.parse().ok()?;
+    if parts.next().is_some() || p4_str.len() != 4 {
+        return None;
+    }
+    let combined = format!("{p3}{p4:04}");
+    if combined.len() < 5 {
+        return None;
+    }
+    let last5 = &combined[combined.len() - 5..];
+    let maj: u32 = last5[..3].parse().ok()?;
+    let min: u32 = last5[3..].parse().ok()?;
+    Some((maj, min))
+}
+
+/// Разбирает версию вида `"621.47"` в `(621, 47)`.
+pub fn parse_nvidia_ver(s: &str) -> Option<(u32, u32)> {
+    let (a, b) = s.trim().split_once('.')?;
+    let maj: u32 = a.trim().parse().ok()?;
+    let min: u32 = b.trim().parse().ok()?;
+    Some((maj, min))
+}
+
+/// GTX 16xx / RTX 20–50 используют актуальную ветку GeForce Game Ready WHQL (pfid=929).
+pub fn is_turing_or_newer_nvidia(desc: &str) -> bool {
+    let s = desc.to_lowercase();
+    s.contains("rtx") || s.contains("gtx 16")
+}
+
+pub fn driver_class_ru(class: &str, title: &str) -> &'static str {
+    let c = class.to_lowercase();
+    let t = title.to_lowercase();
+    if c.contains("display") || t.contains("display") || t.contains("radeon") || t.contains("geforce") || t.contains("intel graphics") {
+        "Видеокарта"
+    } else if c.contains("net") || t.contains("ethernet") || t.contains("wi-fi") || t.contains("wifi") || t.contains("wireless") || t.contains("lan") || t.contains("gbe") {
+        "Сеть"
+    } else if c.contains("media") || t.contains("audio") || t.contains("sound") || t.contains("realtek") && t.contains("audio") {
+        "Звук"
+    } else if c.contains("bluetooth") || t.contains("bluetooth") {
+        "Bluetooth"
+    } else if c.contains("system") || t.contains("chipset") || t.contains("smbus") || t.contains("mei") || t.contains("management engine") {
+        "Чипсет"
+    } else if c.contains("usb") || t.contains("usb") {
+        "USB"
+    } else if c.contains("hdc") || c.contains("scsi") || c.contains("disk") || t.contains("nvme") || t.contains("sata") {
+        "Накопители"
+    } else {
+        "Система"
+    }
+}
+
+pub fn driver_count_label(n: usize) -> String {
+    let m10 = n % 10;
+    let m100 = n % 100;
+    if m10 == 1 && m100 != 11 {
+        format!("{n} обнова")
+    } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
+        format!("{n} обновы")
+    } else {
+        format!("{n} обн.")
+    }
+}
+
 /// Диагностические проблемы по реально измеренным показателям железа и Windows.
 pub fn diag_culprits(d: &SysDiag) -> Vec<Culprit> {
     let mut out = Vec::new();
@@ -895,23 +990,38 @@ pub fn diag_culprits(d: &SysDiag) -> Vec<Culprit> {
             sure: true,
         });
     }
-    if let Some(age) = d.gpu_driver_age_days.filter(|&a| a >= GPU_DRIVER_OLD_DAYS) {
-        let months = (age / 30).max(6);
-        let gpu = d.gpu_name.as_deref().map(short_gpu_name).filter(|s| !s.is_empty()).unwrap_or_else(|| "Видеокарта".into());
-        let ver = d.gpu_driver_ver.as_deref().unwrap_or("");
-        let detail = match (ver.is_empty(), d.gpu_driver_date.as_deref()) {
-            (false, Some(dt)) => format!("{gpu} · {ver} от {dt} ({months} мес.)"),
-            (false, None) => format!("{gpu} · {ver} ({months} мес.)"),
-            _ => format!("{gpu} · старше {months} мес."),
-        };
-        let uri = d.gpu_vendor.map(vendor_driver_uri).unwrap_or("ms-settings:windowsupdate");
-        out.push(Culprit {
-            kind: Kind::GpuDriver,
-            title: "Старый драйвер видеокарты".into(),
-            detail,
-            open: Some(Open::Uri(uri)),
-            sure: false,
-        });
+    if !d.driver_updates.is_empty() {
+        for upd in &d.driver_updates {
+            let is_gpu = upd.category == "Видеокарта";
+            out.push(Culprit {
+                kind: if is_gpu { Kind::GpuDriver } else { Kind::DriverUpdate },
+                title: format!("Новый драйвер ({}): {}", upd.category, upd.title),
+                detail: upd.detail.clone(),
+                open: Some(Open::Uri(upd.uri)),
+                sure: true,
+            });
+        }
+    } else if !d.drivers_checked {
+        // Пока онлайн-проверка не завершилась — не пугаем «старым драйвером» по дате.
+    } else if d.drivers_check_failed {
+        if let Some(age) = d.gpu_driver_age_days.filter(|&a| a >= GPU_DRIVER_OLD_DAYS) {
+            let months = (age / 30).max(6);
+            let gpu = d.gpu_name.as_deref().map(short_gpu_name).filter(|s| !s.is_empty()).unwrap_or_else(|| "Видеокарта".into());
+            let ver = d.gpu_driver_ver.as_deref().unwrap_or("");
+            let detail = match (ver.is_empty(), d.gpu_driver_date.as_deref()) {
+                (false, Some(dt)) => format!("{gpu} · {ver} от {dt} ({months} мес.)"),
+                (false, None) => format!("{gpu} · {ver} ({months} мес.)"),
+                _ => format!("{gpu} · старше {months} мес."),
+            };
+            let uri = d.gpu_vendor.map(vendor_driver_uri).unwrap_or("ms-settings:windowsupdate");
+            out.push(Culprit {
+                kind: Kind::GpuDriver,
+                title: "Старый драйвер видеокарты".into(),
+                detail,
+                open: Some(Open::Uri(uri)),
+                sure: false,
+            });
+        }
     }
     if d.audio_bt_hfp {
         out.push(Culprit {
@@ -1378,6 +1488,13 @@ pub fn fill_demo(s: &mut State) {
         on_battery: false,
         power_label: Some("Сбалансир.".into()),
         power_full: Some("Сбалансированная".into()),
+        installed_drivers: vec![
+            InstalledDriver { category: "GPU".into(), name: "NVIDIA GeForce RTX 4060".into(), version: "32.0.15.6636".into(), date: "12-05-2025".into() },
+            InstalledDriver { category: "Сеть".into(), name: "Realtek PCIe GbE Family Controller".into(), version: "1168.31.50.603".into(), date: "6-3-2026".into() },
+        ],
+        driver_updates: Vec::new(),
+        drivers_checked: true,
+        drivers_check_failed: false,
         game_mode_off: false,
         audio_hz: 48_000,
         audio_bt_hfp: false,
@@ -1753,8 +1870,176 @@ fn collect_uptime_days() -> u32 {
     (ms / 86_400_000) as u32
 }
 
-fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>) -> SysDiag {
+/// Собирает реально установленные драйверы GPU, сети (Ethernet/Wi-Fi) и звука из реестра Windows.
+fn collect_installed_drivers() -> Vec<InstalledDriver> {
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let classes = [
+        ("GPU", r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"),
+        ("Сеть", r"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"),
+        ("Звук", r"SYSTEM\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318}"),
+    ];
+    let mut out = Vec::new();
+    for (cat, path) in classes {
+        let Ok(class) = hklm.open_subkey(path) else { continue };
+        for i in 0..32 {
+            let Ok(sub) = class.open_subkey(format!("{i:04}")) else { continue };
+            let desc: String = sub.get_value("DriverDesc").unwrap_or_default();
+            let low = desc.to_lowercase();
+            if desc.trim().is_empty()
+                || (cat == "GPU" && is_virtual_gpu(&desc))
+                || (cat == "Сеть" && ["wan miniport", "kernel debug", "virtual", "bluetooth device", "teredo", "loopback", "tap-windows", "wireguard", "wintun", "vpn"].iter().any(|b| low.contains(b)))
+                || (cat == "Звук" && ["microsoft streaming", "microsoft trusted", "proxy", "virtual"].iter().any(|b| low.contains(b)))
+            {
+                continue;
+            }
+            let ver: String = sub.get_value("DriverVersion").unwrap_or_default();
+            let dt: String = sub.get_value("DriverDate").unwrap_or_default();
+            if !out.iter().any(|d: &InstalledDriver| d.category == cat && d.name.eq_ignore_ascii_case(&desc)) {
+                out.push(InstalledDriver { category: cat.to_string(), name: desc, version: ver, date: dt });
+            }
+        }
+    }
+    out
+}
+
+/// Проверяет актуальную WHQL-версию GeForce Game Ready через официальный JSON API NVIDIA.
+fn check_nvidia_latest(gpu_name: &str, installed_win_ver: &str) -> Result<Option<DriverUpdate>, ()> {
+    if !is_turing_or_newer_nvidia(gpu_name) {
+        return Ok(None);
+    }
+    let cur = nvidia_marketing_ver(installed_win_ver).ok_or(())?;
+    const URL: &str = "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=120&pfid=929&osID=57&languageCode=1033&beta=0&isWHQL=1&dltype=-1&dch=1&numresults=1";
+    let v: serde_json::Value = ureq::get(URL)
+        .timeout(Duration::from_secs(7))
+        .set("user-agent", "Ostrovok/0.4")
+        .call()
+        .map_err(|_| ())?
+        .into_json()
+        .map_err(|_| ())?;
+    let info = &v["IDS"][0]["downloadInfo"];
+    let latest_str = info["Version"].as_str().ok_or(())?;
+    let latest = parse_nvidia_ver(latest_str).ok_or(())?;
+    if latest > cur {
+        Ok(Some(DriverUpdate {
+            category: "Видеокарта".into(),
+            title: short_gpu_name(gpu_name),
+            detail: format!("{}.{:02} → {latest_str}", cur.0, cur.1),
+            uri: "https://www.nvidia.com/drivers",
+        }))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Проверяет реальные доступные обновления драйверов (сеть, звук, Bluetooth, чипсет, AMD/Intel GPU и др.)
+/// через встроенный Windows Update Agent (без прав администратора, без окна консоли).
+fn check_wua_driver_updates() -> Result<Vec<DriverUpdate>, ()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const PS: &str = r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); try { $s=New-Object -ComObject Microsoft.Update.Session; $q=$s.CreateUpdateSearcher(); $q.Online=$true; $r=$q.Search("IsInstalled=0 and Type='Driver'"); $a=@(); foreach($u in $r.Updates){ $a += [pscustomobject]@{title=$u.Title; cls=$u.DriverClass; model=$u.DriverModel; date=[string]$u.DriverVerDate} }; ConvertTo-Json -InputObject $a -Compress -Depth 2 } catch { exit 1 }"#;
+    let out = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", PS])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|_| ())?;
+    if !out.status.success() {
+        return Err(());
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() || text == "null" {
+        return Ok(Vec::new());
+    }
+    let val: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+    let items: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        obj @ serde_json::Value::Object(_) => vec![obj],
+        _ => Vec::new(),
+    };
+    let mut updates = Vec::new();
+    for it in items {
+        let title = it["title"].as_str().unwrap_or("").trim();
+        let model = it["model"].as_str().unwrap_or("").trim();
+        let cls = it["cls"].as_str().unwrap_or("").trim();
+        let date = it["date"].as_str().unwrap_or("").trim();
+        if title.is_empty() && model.is_empty() {
+            continue;
+        }
+        let cat = driver_class_ru(cls, title);
+        let short_title = if !model.is_empty() { model.to_string() } else { title.to_string() };
+        let detail = if !date.is_empty() && date != "01/01/0001 00:00:00" {
+            format!("Windows Update · {}", date.split_whitespace().next().unwrap_or(date))
+        } else {
+            "доступно в Windows Update".into()
+        };
+        updates.push(DriverUpdate { category: cat.into(), title: short_title, detail, uri: "ms-settings:windowsupdate" });
+    }
+    Ok(updates)
+}
+
+static DRIVER_CHECK_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn spawn_driver_check(state: Arc<Mutex<State>>, ctx: eframe::egui::Context) {
+    use std::sync::atomic::Ordering;
+    if DRIVER_CHECK_BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("ostrovok-drivers".into())
+        .spawn(move || {
+            lower_priority();
+            let (gpu_name, gpu_ver, gpu_vendor) = match state.lock() {
+                Ok(s) => (s.diag.gpu_name.clone(), s.diag.gpu_driver_ver.clone(), s.diag.gpu_vendor),
+                Err(_) => {
+                    DRIVER_CHECK_BUSY.store(false, Ordering::Release);
+                    return;
+                }
+            };
+            let mut updates = Vec::new();
+            let mut any_ok = false;
+            let mut any_err = false;
+            let mut have_nv_gpu_upd = false;
+            if gpu_vendor == Some(GpuVendor::Nvidia) {
+                if let (Some(gn), Some(gv)) = (gpu_name.as_deref(), gpu_ver.as_deref()) {
+                    match check_nvidia_latest(gn, gv) {
+                        Ok(Some(u)) => {
+                            have_nv_gpu_upd = true;
+                            any_ok = true;
+                            updates.push(u);
+                        }
+                        Ok(None) => any_ok = true,
+                        Err(_) => any_err = true,
+                    }
+                }
+            }
+            match check_wua_driver_updates() {
+                Ok(wua) => {
+                    any_ok = true;
+                    for u in wua {
+                        if have_nv_gpu_upd && u.category == "Видеокарта" && u.title.to_lowercase().contains("nvidia") {
+                            continue;
+                        }
+                        if !updates.iter().any(|e| e.title.eq_ignore_ascii_case(&u.title)) {
+                            updates.push(u);
+                        }
+                    }
+                }
+                Err(_) => any_err = true,
+            }
+            if let Ok(mut s) = state.lock() {
+                s.diag.driver_updates = updates;
+                s.diag.drivers_checked = true;
+                s.diag.drivers_check_failed = any_err && !any_ok;
+            }
+            DRIVER_CHECK_BUSY.store(false, Ordering::Release);
+            ctx.request_repaint();
+        })
+        .ok();
+}
+
+fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>, prev: &SysDiag) -> SysDiag {
     let (gpu_name, gpu_driver_ver, gpu_driver_date, gpu_driver_age_days, gpu_vendor) = collect_gpu();
+    let installed_drivers = collect_installed_drivers();
     let (cur_hz, max_hz, mon_w, mon_h) = collect_display_hz();
     let (ram_pct, ram_used_gb, ram_total_gb, top_ram_proc) = collect_ram(game_exe);
     let (power_saver, on_battery, power_label, power_full) = collect_power();
@@ -1771,6 +2056,10 @@ fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>) -> SysDiag 
         gpu_driver_date,
         gpu_driver_age_days,
         gpu_vendor,
+        installed_drivers,
+        driver_updates: prev.driver_updates.clone(),
+        drivers_checked: prev.drivers_checked,
+        drivers_check_failed: prev.drivers_check_failed,
         cur_hz,
         max_hz,
         mon_w,
@@ -1872,7 +2161,7 @@ pub fn start(state: Arc<Mutex<State>>, ctx: eframe::egui::Context, sessions: boo
         let (state, ctx) = (state.clone(), ctx.clone());
         std::thread::spawn(move || ping_loop(&state, &ctx));
     }
-    std::thread::spawn(move || watch_loop(&state, &ctx, sessions));
+    std::thread::spawn(move || watch_loop(state, &ctx, sessions));
 }
 
 /// Раз в секунду пинг до роутера и до интернета — только когда страница открыта или идёт игра.
@@ -1987,7 +2276,7 @@ fn ping_loop(state: &Mutex<State>, ctx: &eframe::egui::Context) {
 }
 
 /// Раз в секунду: не началась ли игра, жива ли она; осмотр процессов — только когда страница открыта или идёт игра.
-fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool) {
+fn watch_loop(state: Arc<Mutex<State>>, ctx: &eframe::egui::Context, sessions: bool) {
     lower_priority();
     let mut tracker = Tracker::default();
     // хэндл игры держим открытым: пока он жив, её pid не достанется другому процессу
@@ -1995,6 +2284,7 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
     let mut scanner = Scanner::default();
     let mut last_scan: Option<Instant> = None;
     let mut last_diag: Option<Instant> = None;
+    let mut last_drv_check: Option<Instant> = None;
     let mut prev_cpu: Option<(HashMap<String, u64>, Instant)> = None;
     let mut last_top_cpu: Option<(String, f32)> = None;
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
@@ -2094,7 +2384,8 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
             }
             if last_diag.is_none_or(|t| t.elapsed() >= DIAG_REFRESH) {
                 last_diag = Some(Instant::now());
-                let diag = collect_diag(&game_exe_now, last_top_cpu.clone());
+                let prev = state.lock().map(|s| s.diag.clone()).unwrap_or_default();
+                let diag = collect_diag(&game_exe_now, last_top_cpu.clone(), &prev);
                 match state.lock() {
                     Ok(mut s) => {
                         s.diag = diag;
@@ -2105,6 +2396,10 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
                 if visible {
                     ctx.request_repaint();
                 }
+            }
+            if last_drv_check.is_none_or(|t| t.elapsed() >= DRIVER_CHECK_EVERY) {
+                last_drv_check = Some(Instant::now());
+                spawn_driver_check(state.clone(), ctx.clone());
             }
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -2856,7 +3151,7 @@ mod tests {
         use Kind::*;
         for k in [
             Updates, Torrent, Steam, Launcher, OneDrive, DiscordClips, NvidiaReplay, XboxDvr, Build,
-            RefreshRate, GpuDriver, AudioBtHfp, AudioRate, LowRam, BgCpu, PowerSaver, Battery, GameModeOff, Uptime,
+            RefreshRate, GpuDriver, DriverUpdate, AudioBtHfp, AudioRate, LowRam, BgCpu, PowerSaver, Battery, GameModeOff, Uptime,
         ] {
             assert!(!kind_glyph(k).is_empty() && !kind_short(k).is_empty() && !kind_hint(k).is_empty());
         }
@@ -3046,6 +3341,8 @@ mod tests {
             game_mode_off: true,
             audio_hz: 192_000,
             uptime_days: 21,
+            drivers_checked: true,
+            drivers_check_failed: true,
             ..Default::default()
         };
         let cs = diag_culprits(&bad);
@@ -3062,6 +3359,31 @@ mod tests {
                 Kind::Uptime,
             ]
         );
+        // Когда онлайн-проверка прошла и нашла обновления (GPU + сеть) — показываются именно они, а не возраст по дате.
+        assert_eq!(nvidia_marketing_ver("32.0.16.2147"), Some((621, 47)));
+        assert_eq!(nvidia_marketing_ver("32.0.15.6636"), Some((566, 36)));
+        assert_eq!(parse_nvidia_ver("621.47"), Some((621, 47)));
+        assert!(is_turing_or_newer_nvidia("NVIDIA GeForce GTX 1660 SUPER"));
+        assert!(is_turing_or_newer_nvidia("NVIDIA GeForce RTX 4060"));
+        assert!(!is_turing_or_newer_nvidia("NVIDIA GeForce GTX 1060"));
+        assert_eq!(driver_class_ru("Net", "Realtek PCIe GbE"), "Сеть");
+        assert_eq!(driver_class_ru("MEDIA", "Realtek Audio"), "Звук");
+        assert_eq!(driver_count_label(1), "1 обнова");
+        assert_eq!(driver_count_label(2), "2 обновы");
+        assert_eq!(driver_count_label(5), "5 обн.");
+        let with_upds = SysDiag {
+            gpu_driver_age_days: Some(360),
+            drivers_checked: true,
+            drivers_check_failed: false,
+            driver_updates: vec![
+                DriverUpdate { category: "Видеокарта".into(), title: "GTX 1660 SUPER".into(), detail: "621.47 → 625.10".into(), uri: "https://www.nvidia.com/drivers" },
+                DriverUpdate { category: "Сеть".into(), title: "Realtek PCIe GbE".into(), detail: "Windows Update".into(), uri: "ms-settings:windowsupdate" },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(kinds(&diag_culprits(&with_upds)), vec![Kind::GpuDriver, Kind::DriverUpdate]);
+        let all_fresh = SysDiag { gpu_driver_age_days: Some(360), drivers_checked: true, drivers_check_failed: false, ..Default::default() };
+        assert!(diag_culprits(&all_fresh).is_empty(), "если онлайн-проверка не нашла новых драйверов, возраст не повод пугать");
         for c in &cs {
             assert!(!hits_network(c.kind), "диагностика не должна винить сеть");
             if let Some(Open::Uri(u)) = &c.open {
