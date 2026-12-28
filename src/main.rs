@@ -77,15 +77,39 @@ const THEMES: [Theme; 5] = [
 
 /// Номер выбранной темы. Цвета читают отовсюду, поэтому он общий.
 static THEME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Переопределение цвета акцента (0 — из темы, иначе 0x01_RRGGBB).
+static CUSTOM_ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Переопределение цвета стекла (0 — из темы, иначе 0x01_RRGGBB).
+static CUSTOM_BG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn pack_rgb(c: Option<[u8; 3]>) -> u32 {
+    match c {
+        Some([r, g, b]) => 0x0100_0000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
+        None => 0,
+    }
+}
+
+fn unpack_rgb(v: u32) -> Option<[u8; 3]> {
+    if v & 0x0100_0000 != 0 {
+        Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+    } else {
+        None
+    }
+}
 
 fn theme() -> &'static Theme {
     &THEMES[THEME.load(Ordering::Relaxed).min(THEMES.len() - 1)]
 }
 
-/// Цвет акцента выбранной темы.
+/// Цвет акцента (свой или выбранной темы).
 fn accent() -> Color32 {
-    let a = theme().accent;
+    let a = unpack_rgb(CUSTOM_ACCENT.load(Ordering::Relaxed)).unwrap_or_else(|| theme().accent);
     Color32::from_rgb(a[0], a[1], a[2])
+}
+
+/// Цвет стекла (свой или выбранной темы).
+fn glass_rgb() -> [u8; 3] {
+    unpack_rgb(CUSTOM_BG.load(Ordering::Relaxed)).unwrap_or_else(|| theme().glass)
 }
 const BG: Color32 = Color32::from_rgb(14, 15, 18);
 
@@ -959,6 +983,8 @@ impl App {
             cfg.save();
         }
         THEME.store((cfg.theme as usize).min(THEMES.len() - 1), Ordering::Relaxed);
+        CUSTOM_ACCENT.store(pack_rgb(cfg.custom_accent), Ordering::Relaxed);
+        CUSTOM_BG.store(pack_rgb(cfg.custom_bg), Ordering::Relaxed);
         if let Some(t) = std::env::var("OSTROVOK_THEME").ok().and_then(|v| v.parse::<usize>().ok()) {
             THEME.store(t.min(THEMES.len() - 1), Ordering::Relaxed);
         }
@@ -5567,7 +5593,7 @@ impl App {
         // ── ЛЕВАЯ КОЛОНКА: Внешний вид, Зима, Установка
         let left_y;
         {
-            let rect = Rect::from_min_size(pos2(col_top.x, col_top.y), vec2(col_w, 800.0));
+            let rect = Rect::from_min_size(pos2(col_top.x, col_top.y), vec2(col_w, 960.0));
             let mut l = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             let ui = &mut l;
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -5662,6 +5688,127 @@ impl App {
                 }
                 if ui.input(|i| i.pointer.any_released()) && self.cfg.clear != self.clear_saved {
                     self.clear_saved = self.cfg.clear;
+                    self.cfg.save();
+                }
+
+                div(ui);
+
+                // Скругление углов панели
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                let cur_rad = self.panel_radius().round() as u8;
+                ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Скругление панели", semi(12.5), fg());
+                ui.painter().text(pos2(r.right(), r.top() + 14.0), Align2::RIGHT_CENTER, format!("{cur_rad} px"), semi(11.5), dim());
+                let sr = Rect::from_min_max(pos2(r.left() + 2.0, r.bottom() - 16.0), pos2(r.right() - 2.0, r.bottom() - 4.0));
+                let mut rv = ((cur_rad as f32 - 10.0) / 28.0).clamp(0.0, 1.0);
+                if slim_slider(ui, ui.id().with("panel-rad"), sr, &mut rv, accent(), false) {
+                    self.cfg.panel_radius = (10.0 + rv * 28.0).round() as u8;
+                }
+                if ui.input(|i| i.pointer.any_released()) && self.cfg.panel_radius != 0 {
+                    self.cfg.save();
+                }
+
+                div(ui);
+
+                // Яркость обводки/канта островка
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+                let cur_rim = self.rim_pct();
+                ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Обводка стекла", semi(12.5), fg());
+                ui.painter().text(pos2(r.right(), r.top() + 14.0), Align2::RIGHT_CENTER, format!("{cur_rim}%"), semi(11.5), dim());
+                let sr = Rect::from_min_max(pos2(r.left() + 2.0, r.bottom() - 16.0), pos2(r.right() - 2.0, r.bottom() - 4.0));
+                let mut rm = (cur_rim as f32 / 200.0).clamp(0.0, 1.0);
+                if slim_slider(ui, ui.id().with("rim-pct"), sr, &mut rm, accent(), false) {
+                    self.cfg.rim_pct = Some((rm * 200.0).round() as u8);
+                }
+                if ui.input(|i| i.pointer.any_released()) && self.cfg.rim_pct.is_some() {
+                    self.cfg.save();
+                }
+
+                div(ui);
+
+                // Свой цвет акцента (палитра + быстрые цвета + сброс)
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Акцент", semi(12.5), fg());
+                let mut acc_rgb = unpack_rgb(CUSTOM_ACCENT.load(Ordering::Relaxed)).unwrap_or_else(|| theme().accent);
+                let mut acc_changed = false;
+                let acc_reset_r = Rect::from_center_size(pos2(r.right() - 24.0, r.center().y), vec2(48.0, 22.0));
+                if self.cfg.custom_accent.is_some() {
+                    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(acc_reset_r));
+                    if action_btn(&mut rui, ui.id().with("acc-rst"), "Сброс", 48.0, 22.0, true, false).clicked() {
+                        self.cfg.custom_accent = None;
+                        CUSTOM_ACCENT.store(0, Ordering::Relaxed);
+                        self.cfg.save();
+                    }
+                }
+                let picker_r = Rect::from_center_size(pos2(if self.cfg.custom_accent.is_some() { acc_reset_r.left() - 20.0 } else { r.right() - 14.0 }, r.center().y), vec2(24.0, 20.0));
+                let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(picker_r));
+                if pui.color_edit_button_srgb(&mut acc_rgb).changed() {
+                    acc_changed = true;
+                }
+                let acc_presets: [[u8; 3]; 5] = [[96, 165, 250], [167, 139, 250], [52, 211, 153], [251, 146, 60], [244, 114, 182]];
+                let mut px = picker_r.left() - 16.0;
+                for (pi, pc) in acc_presets.into_iter().enumerate().rev() {
+                    let pr = Rect::from_center_size(pos2(px, r.center().y), vec2(16.0, 20.0));
+                    px -= 20.0;
+                    let resp = ui.interact(pr, ui.id().with(("acc-pre", pi)), Sense::click());
+                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+                    let col = Color32::from_rgb(pc[0], pc[1], pc[2]);
+                    ui.painter().circle_filled(pr.center(), 5.5 + 0.8 * hov, col);
+                    if self.cfg.custom_accent == Some(pc) {
+                        ui.painter().circle_stroke(pr.center(), 7.6, Stroke::new(1.2_f32, fg()));
+                    }
+                    if resp.clicked() {
+                        acc_rgb = pc;
+                        acc_changed = true;
+                    }
+                }
+                if acc_changed {
+                    self.cfg.custom_accent = Some(acc_rgb);
+                    CUSTOM_ACCENT.store(pack_rgb(Some(acc_rgb)), Ordering::Relaxed);
+                    self.cfg.save();
+                }
+
+                div(ui);
+
+                // Свой цвет фона стекла (палитра + тёмные пресеты + сброс)
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Фон стекла", semi(12.5), fg());
+                let mut bg_rgb = glass_rgb();
+                let mut bg_changed = false;
+                let bg_reset_r = Rect::from_center_size(pos2(r.right() - 24.0, r.center().y), vec2(48.0, 22.0));
+                if self.cfg.custom_bg.is_some() {
+                    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(bg_reset_r));
+                    if action_btn(&mut rui, ui.id().with("bg-rst"), "Сброс", 48.0, 22.0, true, false).clicked() {
+                        self.cfg.custom_bg = None;
+                        CUSTOM_BG.store(0, Ordering::Relaxed);
+                        self.cfg.save();
+                    }
+                }
+                let bg_picker_r = Rect::from_center_size(pos2(if self.cfg.custom_bg.is_some() { bg_reset_r.left() - 20.0 } else { r.right() - 14.0 }, r.center().y), vec2(24.0, 20.0));
+                let mut bpi = ui.new_child(egui::UiBuilder::new().max_rect(bg_picker_r));
+                if bpi.color_edit_button_srgb(&mut bg_rgb).changed() {
+                    bg_changed = true;
+                }
+                let bg_presets: [[u8; 3]; 5] = [[5, 5, 7], [14, 15, 18], [14, 16, 26], [11, 20, 18], [24, 15, 18]];
+                let mut bpx = bg_picker_r.left() - 16.0;
+                for (pi, pc) in bg_presets.into_iter().enumerate().rev() {
+                    let pr = Rect::from_center_size(pos2(bpx, r.center().y), vec2(16.0, 20.0));
+                    bpx -= 20.0;
+                    let resp = ui.interact(pr, ui.id().with(("bg-pre", pi)), Sense::click());
+                    let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+                    let col = Color32::from_rgb(pc[0] * 2 + 8, pc[1] * 2 + 8, pc[2] * 2 + 8);
+                    ui.painter().circle_filled(pr.center(), 5.5 + 0.8 * hov, col);
+                    ui.painter().circle_stroke(pr.center(), 5.8 + 0.8 * hov, Stroke::new(1.0_f32, rgba(255, 255, 255, 50)));
+                    if self.cfg.custom_bg == Some(pc) {
+                        ui.painter().circle_stroke(pr.center(), 7.8, Stroke::new(1.2_f32, accent()));
+                    }
+                    if resp.clicked() {
+                        bg_rgb = pc;
+                        bg_changed = true;
+                    }
+                }
+                if bg_changed {
+                    self.cfg.custom_bg = Some(bg_rgb);
+                    CUSTOM_BG.store(pack_rgb(Some(bg_rgb)), Ordering::Relaxed);
                     self.cfg.save();
                 }
 
@@ -5921,6 +6068,20 @@ impl App {
             }
         }
         if self.cfg.clear == 0 { 60 } else { self.cfg.clear }
+    }
+
+    /// Скругление углов открытой панели (0 — стандарт 26 px).
+    fn panel_radius(&self) -> f32 {
+        if self.cfg.panel_radius == 0 {
+            PANEL_R
+        } else {
+            self.cfg.panel_radius.clamp(10, 38) as f32
+        }
+    }
+
+    /// Яркость обводки/канта островка в % (None — стандарт 100%).
+    fn rim_pct(&self) -> u8 {
+        self.cfg.rim_pct.unwrap_or(100).min(200)
     }
 
     /// Система → Монитор: четыре кольца — процессор, память, диск и батарея (или время работы).
@@ -6881,7 +7042,8 @@ impl eframe::App for App {
             let top = (layout_v.top() - MARGIN).max(0.0);
             let cap = Rect::from_min_max(pos2(layout_v.left() - MARGIN, top), layout_v.max + vec2(MARGIN, MARGIN));
             let px = |v: f32| (v * ppp).round() as i32;
-            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { PANEL_R }.min(layout_v.height() / 2.0);
+        let panel_r = self.panel_radius();
+        let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { panel_r }.min(layout_v.height() / 2.0);
             let key = [px(base.x + cap.left()), px(base.y + cap.top()), px(cap.width()), px(cap.height()), px(radius)];
             let due = key != self.lens_key || now.duration_since(self.lens_at) >= Duration::from_millis(700);
             // поток стекла молча пропускает неудачный снимок экрана — без таймаута стекло замерзало навсегда
@@ -6941,7 +7103,7 @@ impl eframe::App for App {
         if self.compat_win && !invisible {
             if let Some(hwnd) = hwnd {
                 let px = |v: f32| (v * ppp).round() as i32;
-                let radius = if self.mode == Mode::Pill { rect.height() / 2.0 } else { PANEL_R.min(rect.height() / 2.0) };
+                let radius = if self.mode == Mode::Pill { rect.height() / 2.0 } else { self.panel_radius().min(rect.height() / 2.0) };
                 let ear_px = if ear > 0.5 { px(ear) } else { 0 };
                 let mut shape = vec![sys::ShapePart {
                     l: px(rect.left()),
@@ -7047,7 +7209,7 @@ impl eframe::App for App {
             if invisible {
                 return;
             }
-            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { PANEL_R }.min(rect.height() / 2.0);
+            let radius = if self.mode == Mode::Pill { PILL_H / 2.0 } else { self.panel_radius() }.min(rect.height() / 2.0);
             let to_cursor = d - (rect_v.center() - home);
             let light = if dist < 700.0 && to_cursor.length() > 1.0 { to_cursor.normalized() } else { vec2(-0.5, -0.86) };
             let body_dim = 255;
@@ -7087,7 +7249,7 @@ impl eframe::App for App {
                         // у открытой панели стекло светлее самого тёмного фона: на чёрном окне она остаётся видна
                         tint: {
                             let lift = self.mode != Mode::Pill && self.lens_draw.is_some();
-                            theme().glass.map(|c| if lift { c as f32 / 255.0 * 2.3 + 0.04 } else { c as f32 / 255.0 })
+                            glass_rgb().map(|c| if lift { c as f32 / 255.0 * 2.3 + 0.04 } else { c as f32 / 255.0 })
                         },
                         // со снимком фона — доля затемнения; без него (остров виден на записи) — плотность корпуса:
                         // сквозь него просвечивает сам экран
@@ -7113,7 +7275,10 @@ impl eframe::App for App {
                             10.0
                         },
                         sheen: self.sheen_at.elapsed().as_secs_f32() / 0.7,
-                        rim: if slim { 0.20 } else if self.mode == Mode::Pill { 0.12 } else { 0.14 },
+                        rim: {
+                            let base = if slim { 0.20 } else if self.mode == Mode::Pill { 0.12 } else { 0.14 };
+                            base * (self.rim_pct() as f32 / 100.0)
+                        },
                         ear,
                         compat: self.compat_win,
                     };
@@ -7527,7 +7692,7 @@ impl App {
         }
 
         // тело: глубокий дымчатый графит (без синевы и коричневой мути), чуть светлее сверху
-        let gt = theme().glass;
+        let gt = glass_rgb();
         let body_at = |pos: Pos2| {
             let k = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
             let lift = 10.0 * (1.0 - k);
@@ -7696,7 +7861,7 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => 642.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 } + if self.cfg.lyrics { 32.0 } else { 0.0 },
+            Tab::Settings => 808.0 + if !self.cfg.ny_off && !self.cfg.ny_no_snow { 32.0 } else { 0.0 } + if self.cfg.lyrics { 32.0 } else { 0.0 },
         }
     }
 

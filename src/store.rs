@@ -100,6 +100,18 @@ pub struct Settings {
     /// номер темы оформления (0 — Графит)
     #[serde(default)]
     pub theme: u8,
+    /// свой цвет акцента [R, G, B] поверх темы
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_accent: Option<[u8; 3]>,
+    /// свой цвет фона стекла [R, G, B] поверх темы
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_bg: Option<[u8; 3]>,
+    /// скругление углов открытой панели (0 — стандарт 26 px, иначе 10…38)
+    #[serde(default)]
+    pub panel_radius: u8,
+    /// яркость обводки/канта островка в % (None — стандарт 100%, иначе 0…200)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rim_pct: Option<u8>,
     /// закреплённые записи буфера обмена — переживают перезапуск
     #[serde(default)]
     pub pins: Vec<String>,
