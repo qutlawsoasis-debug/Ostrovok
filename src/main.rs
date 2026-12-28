@@ -3502,10 +3502,10 @@ impl App {
         // текст песни: текущая строка яркая, соседние гаснут
         ui.add_space(6.0);
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::hover());
-        glass_chip(&p, area, R_CARD, 0.4);
+        glass_chip(&p, area, R_CARD, 0.45);
         let no_text = self.cfg.lyrics && self.lyrics.is_empty();
         if !no_text {
-            spectrum(&p.with_clip_rect(area), area.shrink2(vec2(14.0, 0.0)), &self.bars, accent, 0.26, 0.62);
+            spectrum(&p.with_clip_rect(area), area.shrink2(vec2(14.0, 0.0)), &self.bars, accent, 0.22, 0.46);
         }
         let lines = p.with_clip_rect(area.shrink(8.0));
         if !self.cfg.lyrics {
@@ -3542,9 +3542,13 @@ impl App {
                 if i < 0 || i as usize >= self.lyrics.len() {
                     continue;
                 }
-                let y = area.center().y + off as f32 * 24.0 + slide - 6.0;
+                let y = area.center().y + off as f32 * 25.0 + slide - 10.0;
                 let far = (off as f32).abs();
-                let (font, color) = if off == 0 { (semi(15.5), fg()) } else { (FontId::proportional(13.5), mix(dim(), BG, (far - 1.0) * 0.4 + 0.15)) };
+                let (font, color) = if off == 0 {
+                    (semi(16.5), fg())
+                } else {
+                    (FontId::proportional(13.5), mix(dim(), BG, (far - 1.0) * 0.42 + 0.18))
+                };
                 lines.text(pos2(area.center().x, y), Align2::CENTER_CENTER, &self.lyrics[i as usize].1, font, color);
             }
         }
@@ -8557,7 +8561,6 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
     }
     let prog = progress.clamp(0.0, 1.0);
     let space_w = p.layout_no_wrap(" ".to_string(), font.clone(), fg()).size().x.max(3.5) + 1.5;
-    let base_h = p.layout_no_wrap("Аg".to_string(), font.clone(), fg()).size().y;
 
     let mut xs = Vec::with_capacity(spans.len());
     let mut ws = Vec::with_capacity(spans.len());
@@ -8620,29 +8623,21 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
         } else {
             92.0
         } * a;
-        let col = rgba(fc.r(), fc.g(), fc.b(), col_alpha.round().clamp(0.0, 255.0) as u8);
-
-        if active_k > 0.04 {
-            // мягкая капсула-подсветка под текущим словом (смесь темы и белого для читаемости)
-            let pr = mix(ac, fc, 0.55);
-            let pill_a = (30.0 * active_k * a).round().clamp(0.0, 255.0) as u8;
-            let lift = -1.9 * active_k;
-            let h_pad = 3.2 * active_k;
-            let pill = Rect::from_center_size(
-                pos2(wx + ww * 0.5, base_cy + lift),
-                vec2(ww + h_pad * 2.0, base_h + 2.5),
-            );
-            clip.rect_filled(pill, Rounding::same(6.0), rgba(pr.r(), pr.g(), pr.b(), pill_a));
-        }
+        let col = if i == active_idx {
+            let c = mix(fc, ac, 0.22 * active_k);
+            rgba(c.r(), c.g(), c.b(), col_alpha.round().clamp(0.0, 255.0) as u8)
+        } else {
+            rgba(fc.r(), fc.g(), fc.b(), col_alpha.round().clamp(0.0, 255.0) as u8)
+        };
 
         let w_font = if active_k > 0.05 {
-            FontId::new(font.size + 1.05 * active_k, font.family.clone())
+            FontId::new(font.size + 0.9 * active_k, font.family.clone())
         } else {
             font.clone()
         };
         let g = p.layout_no_wrap(word.to_string(), w_font, col);
         let dx = (ww - g.size().x) * 0.5;
-        let lift = -1.9 * active_k;
+        let lift = -1.2 * active_k;
         clip.galley(pos2(wx + dx, base_cy - g.size().y * 0.5 + lift), g, col);
     }
 }
@@ -10372,15 +10367,24 @@ fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, hint: &str) {
 
 /// Эквалайзер: столбики от нижнего края области. alpha — яркость, fill — какую долю высоты занимает самый громкий.
 fn spectrum(p: &egui::Painter, area: Rect, bars: &[f32], color: Color32, alpha: f32, fill: f32) {
-    let n = bars.len() as f32;
-    let step = area.width() / n;
-    let w = (step * 0.62).max(2.0);
-    for (i, v) in bars.iter().enumerate() {
-        let h = (3.0 + (area.height() * fill - 3.0) * v.powf(1.3)).min(area.height());
+    if bars.is_empty() {
+        return;
+    }
+    const M: usize = 48;
+    let step = area.width() / M as f32;
+    let w = (step * 0.42).clamp(2.0, 5.5);
+    let last = (bars.len() - 1) as f32;
+    for i in 0..M {
+        let u = (i as f32 / (M - 1) as f32) * last;
+        let idx = u.floor() as usize;
+        let frac = u - idx as f32;
+        let a_v = bars[idx];
+        let b_v = bars[(idx + 1).min(bars.len() - 1)];
+        let v = (a_v + (b_v - a_v) * frac).clamp(0.0, 1.0);
+        let h = (2.5 + (area.height() * fill - 2.5) * v.powf(1.25)).min(area.height());
         let x = area.left() + step * (i as f32 + 0.5) - w / 2.0;
         let r = Rect::from_min_max(pos2(x, area.bottom() - h), pos2(x + w, area.bottom()));
-        // громкие столбики ярче тихих
-        let a = (255.0 * alpha * (0.45 + 0.55 * v)).min(255.0) as u8;
+        let a = (255.0 * alpha * (0.38 + 0.62 * v)).min(255.0) as u8;
         p.rect_filled(r, Rounding { nw: w / 2.0, ne: w / 2.0, sw: 0.0, se: 0.0 }, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a));
     }
 }
