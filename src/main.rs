@@ -5653,12 +5653,17 @@ impl App {
                         let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), vis_h), Sense::hover());
                         let clip = slot;
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(slot.min, vec2(slot.width(), full_h.max(600.0)))));
-                        child.set_clip_rect(clip.intersect(ui.clip_rect()));
+                        if raw_t < 0.999 {
+                            child.set_clip_rect(clip.intersect(ui.clip_rect()));
+                        } else {
+                            child.set_clip_rect(ui.clip_rect());
+                        }
                         child.set_opacity(ease);
                         child.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         let top_y = child.cursor().top();
                         add(&mut child);
-                        let measured = (child.min_rect().bottom() - top_y).max(1.0);
+                        child.add_space(4.0);
+                        let measured = (child.min_rect().bottom() - top_y + 2.0).max(1.0);
                         if (measured - full_h).abs() > 0.5 && raw_t >= 0.05 {
                             ui.ctx().data_mut(|d| d.insert_temp(h_id, measured));
                         }
