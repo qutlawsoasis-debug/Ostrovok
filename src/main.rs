@@ -3306,7 +3306,7 @@ impl App {
         // ── единый ряд полезных ПК-действий: ровные плашки на всю ширину, без висячих кружков
         const ACTIONS: [(&str, &str, &str); 6] = [
             ("region", "\u{E7A8}", "Снимок"),
-            ("ocr", "\u{E8D2}", "Текст"),
+            ("ocr", "\u{E8C8}", "Скан"),
             ("mixer", "\u{E9E9}", "Микшер"),
             ("game", "\u{E7FC}", "Пинг"),
             ("clip", "\u{E77F}", "Буфер"),
@@ -6089,15 +6089,6 @@ impl App {
         // ── ЕДИНЫЙ ПОДВАЛ НА ВСЮ ШИРИНУ
         let body_bottom = left_y.max(right_y);
         ui.allocate_space(vec2(total_w, (body_bottom - col_top.y).max(0.0) + 12.0));
-        // Точно подгоняем высоту панели под фактический низ футера (без пустоты снизу)
-        let want_total = (body_bottom - col_top.y).max(0.0) + 106.0;
-        let base_h = 540.0;
-        let need_grow = (want_total - base_h).max(0.0);
-        let cur_grow = self.page_grow.get(&(Tab::Settings as u8)).copied().unwrap_or(0.0);
-        if (need_grow - cur_grow).abs() > 1.0 {
-            self.page_grow.insert(Tab::Settings as u8, need_grow);
-            ctx.request_repaint();
-        }
         let (sep, _) = ui.allocate_exact_size(vec2(total_w, 1.0), Sense::hover());
         ui.painter().line_segment([pos2(sep.left(), sep.center().y), pos2(sep.right(), sep.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
         ui.add_space(10.0);
