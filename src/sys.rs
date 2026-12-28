@@ -1354,6 +1354,47 @@ pub fn audio_outputs() -> Vec<AudioOut> {
     out
 }
 
+/// Дружественное имя и частота дискретизации (Гц) устройства вывода по умолчанию (eRender, eConsole).
+pub fn default_audio_info() -> Option<(String, u32)> {
+    use windows::core::GUID;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    const PKEY_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let dev = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let mut name = String::new();
+        if let Ok(store) = dev.OpenPropertyStore(STGM_READ) {
+            if let Ok(val) = store.GetValue(&PKEY_FRIENDLY_NAME) {
+                name = val.to_string();
+            }
+        }
+        let mut hz = 0u32;
+        if let Ok(client) = dev.Activate::<IAudioClient>(CLSCTX_ALL, None) {
+            if let Ok(mix_fmt) = client.GetMixFormat() {
+                if !mix_fmt.is_null() {
+                    let fmt_ptr: *mut WAVEFORMATEX = mix_fmt;
+                    hz = (*fmt_ptr).nSamplesPerSec;
+                    CoTaskMemFree(Some(fmt_ptr as *const _));
+                }
+            }
+        }
+        if name.trim().is_empty() && hz == 0 {
+            return None;
+        }
+        Some((name.trim().to_string(), hz))
+    }
+}
+
 /// Точно переключает устройство вывода звука по умолчанию по его Windows endpoint ID
 /// для всех ролей (eConsole — игры/система, eMultimedia — музыка, eCommunications — Discord/звонки).
 pub fn set_default_audio_output(device_id: &str) -> Result<(), String> {

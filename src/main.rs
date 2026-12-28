@@ -2992,7 +2992,9 @@ impl App {
             Tab::Shot => self.ui_shot(ui),
             Tab::Settings => self.ui_settings(ui, ctx),
         }
-        if self.size_settled && tab_t >= 1.0 {
+        {
+            // Обновляем page_grow сразу (по целевому размеру area из layout), не дожидаясь окончания
+            // пружины и перетекания вкладки — иначе панель сначала открывается короче и дёргается позже.
             let used = ui.min_rect().bottom() - area.top();
             let avail = area.height();
             let key = self.tab as u8;
@@ -3719,15 +3721,16 @@ impl App {
     fn game_height(&self) -> f32 {
         let s = lock(&self.game);
         let low = game::low_disk(self.stats.disk_free, self.stats.disk_total) as usize;
-        let rows = if s.scanned { s.culprits.len() + low } else { 0 };
-        game::page_height(rows, s.last.is_some() || s.session.is_some())
+        let diag_n = if s.diag_ready { game::diag_culprits(&s.diag).len() } else { 0 };
+        let proc_n = if s.scanned { s.culprits.len() } else { 0 };
+        game::page_height(proc_n + diag_n + low, s.last.is_some() || s.session.is_some())
     }
 
-    /// Система → Игра: пинг до роутера и интернета, что мешает играть, сводка последней игры.
-    /// Порядок allocate строго как в game::page_height: карточки, график, (2), заголовок, строки, (2), игра.
+    /// Система → Игра: пинг до роутера и интернета, диагностика системы, что мешает играть, сводка последней игры.
+    /// Порядок allocate строго как в game::page_height: карточки, график, диагностика, (2), заголовок, строки, (2), игра.
     fn ui_game(&mut self, ui: &mut egui::Ui) {
         // всё нужное — копией под замком; дальше рисуем без него (notify берёт &mut self)
-        let (gw_ip, inet_v, gw_v, target, icmp_failed, culprits, scanned, last, session) = {
+        let (gw_ip, inet_v, gw_v, target, icmp_failed, culprits, scanned, diag, diag_ready, last, session) = {
             let s = lock(&self.game);
             (
                 s.gw,
@@ -3737,6 +3740,8 @@ impl App {
                 s.icmp_failed,
                 s.culprits.clone(),
                 s.scanned,
+                s.diag.clone(),
+                s.diag_ready,
                 s.last.clone(),
                 s.session.as_ref().map(|l| (l.title.clone(), l.started.elapsed().as_secs())),
             )
@@ -3806,7 +3811,7 @@ impl App {
         };
         let target_ip = game::INET_TARGETS[target];
         probe(card(0), "inet", "\u{E774}  Интернет", target_ip.to_string(), &inet_v, inet.as_ref(), &game::INET, icmp_failed.then_some("пинг недоступен"));
-        ui.interact(card(0), id.with("game-inet"), Sense::hover()).on_hover_text(format!("Пинг до {target_ip} раз в секунду — так быстро отвечает интернет. Для CS2 хорошо до 60 мс.\nДжиттер — насколько пинг скачет от замера к замеру: больше 5 мс уже заметно в стрельбе"));
+        ui.interact(card(0), id.with("game-inet"), Sense::hover()).on_hover_text(format!("Пинг до {target_ip} раз в секунду — так быстро отвечает интернет. Для онлайн-игр хорошо до 60 мс.\nДжиттер — насколько пинг скачет от замера к замеру: больше 5 мс уже заметно в стрельбе"));
         let gw_empty = if icmp_failed {
             Some("пинг недоступен")
         } else if gw_ip.is_none() && !inet_v.is_empty() {
@@ -3918,9 +3923,98 @@ impl App {
             p.text(plot.center(), Align2::CENTER_CENTER, if icmp_failed { "Пинг недоступен" } else { "Собираю данные…" }, FontId::proportional(12.0), dim());
         }
 
+        // ── диагностическая полоска (реальные замеры Windows: экран, драйвер GPU, питание, ОЗУ, звук)
+        {
+            let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), game::SYS_BAR_H), Sense::hover());
+            let gap = 6.0;
+            let cw = (sr.width() - gap * 4.0) / 5.0;
+            let cell = |k: usize| Rect::from_min_size(pos2(sr.left() + k as f32 * (cw + gap), sr.top()), vec2(cw, sr.height()));
+            let draw_stat = |k: usize, label: &str, val: String, warn: bool, tip: String| {
+                let r = cell(k);
+                glass_chip(&p, r, R_ROW, if warn { 0.62 } else { 0.42 });
+                if warn {
+                    p.rect_stroke(r, Rounding::same(R_ROW), Stroke::new(1.0_f32, rgba(orange.r(), orange.g(), orange.b(), 120)));
+                }
+                p.text(pos2(r.left() + 9.0, r.top() + 11.0), Align2::LEFT_CENTER, label, FontId::proportional(9.5), dim());
+                let vc = if warn { orange } else { fg() };
+                p.text(pos2(r.left() + 9.0, r.top() + 26.0), Align2::LEFT_CENTER, fit_text(&p, &val, semi(11.5), r.width() - 16.0), semi(11.5), vc);
+                if !tip.is_empty() {
+                    ui.interact(r, id.with(("game-diag", k)), Sense::hover()).on_hover_text(tip);
+                }
+            };
+            let hz_warn = diag.cur_hz > 0 && diag.max_hz >= diag.cur_hz.saturating_add(15);
+            let hz_val = if diag.cur_hz == 0 {
+                "—".into()
+            } else if hz_warn {
+                format!("{}/{} Гц", diag.cur_hz, diag.max_hz)
+            } else {
+                format!("{} Гц", diag.cur_hz)
+            };
+            let hz_tip = if diag.mon_w > 0 && diag.mon_h > 0 {
+                format!("{}×{} · текущая {} Гц, макс. {} Гц", diag.mon_w, diag.mon_h, diag.cur_hz, diag.max_hz)
+            } else {
+                String::new()
+            };
+            draw_stat(0, "ЭКРАН", hz_val, hz_warn, hz_tip);
+
+            let drv_warn = diag.gpu_driver_age_days.is_some_and(|a| a >= game::GPU_DRIVER_OLD_DAYS);
+            let drv_val = match diag.gpu_driver_age_days {
+                Some(d) if d >= 30 => format!("{} мес.", d / 30),
+                Some(_) => "свежий".into(),
+                None => "—".into(),
+            };
+            let drv_tip = match (&diag.gpu_name, &diag.gpu_driver_ver, &diag.gpu_driver_date) {
+                (Some(n), Some(v), Some(dt)) => format!("{n}\nДрайвер: {v} от {dt}"),
+                (Some(n), Some(v), None) => format!("{n}\nДрайвер: {v}"),
+                (Some(n), None, _) => n.clone(),
+                _ => String::new(),
+            };
+            draw_stat(1, "ДРАЙВЕР", drv_val, drv_warn, drv_tip);
+
+            let pwr_warn = diag.power_saver || diag.on_battery;
+            let pwr_val = diag.power_label.clone().unwrap_or_else(|| "—".into());
+            let pwr_tip = if diag.power_saver {
+                "Экономия энергии ограничивает частоты CPU".into()
+            } else if diag.on_battery {
+                "Работа от батареи — лимиты CPU/GPU снижены".into()
+            } else {
+                format!("Схема питания: {pwr_val}")
+            };
+            draw_stat(2, "ПИТАНИЕ", pwr_val, pwr_warn, pwr_tip);
+
+            let ram_warn = diag.ram_pct >= game::HIGH_RAM_PCT;
+            let ram_val = if diag.ram_total_gb > 0.0 { format!("{}%", diag.ram_pct) } else { "—".into() };
+            let ram_tip = if diag.ram_total_gb > 0.0 {
+                format!("Занято {:.1} из {:.0} ГБ", diag.ram_used_gb, diag.ram_total_gb)
+            } else {
+                String::new()
+            };
+            draw_stat(3, "ОЗУ", ram_val, ram_warn, ram_tip);
+
+            let aud_warn = diag.audio_bt_hfp || diag.audio_hz >= 192_000;
+            let aud_val = if diag.audio_bt_hfp {
+                "HFP 16k".into()
+            } else if diag.audio_hz > 0 {
+                format!("{} кГц", diag.audio_hz / 1000)
+            } else {
+                "—".into()
+            };
+            let aud_tip = match (&diag.audio_dev_name, diag.audio_hz) {
+                (Some(n), hz) if hz > 0 => format!("{n}\nФормат микшера: {hz} Гц"),
+                (Some(n), _) => n.clone(),
+                _ => String::new(),
+            };
+            draw_stat(4, "ЗВУК", aud_val, aud_warn, aud_tip);
+        }
+
         // ── что может мешать игре
         ui.add_space(2.0);
-        let rows = if scanned { game::rows(&culprits, disk_free, disk_total) } else { Vec::new() };
+        let mut all_culprits = if scanned { culprits.clone() } else { Vec::new() };
+        if diag_ready {
+            all_culprits.extend(game::diag_culprits(&diag));
+            all_culprits.sort_by_key(|c| c.kind);
+        }
+        let rows = if scanned || diag_ready { game::rows(&all_culprits, disk_free, disk_total) } else { Vec::new() };
         let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), game::LIST_HEAD_H), Sense::hover());
         let head_g = p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "\u{E7BA}  Что может мешать игре", semi(12.5), dim());
         let mut right_x = h.right() - 4.0;
@@ -7921,7 +8015,7 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => 540.0,
+            Tab::Settings => 470.0,
         }
     }
 

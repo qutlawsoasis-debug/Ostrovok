@@ -37,25 +37,49 @@ pub struct Limits {
     pub loss: (f32, f32),
 }
 
-/// ориентир CS2: пинг ≤60 зелёный, ≤100 жёлтый; джиттер ≤5/≤15; потери ≤0,5%/≤2%.
+/// ориентир для онлайн-игр: пинг ≤60 зелёный, ≤100 жёлтый; джиттер ≤5/≤15; потери ≤0,5%/≤2%.
 /// Зелёные потери не нулевые: за несколько часов игры пинг до 1.1.1.1 почти всегда теряется раз-другой —
 /// одна потеря из тысяч не делает игру «терпимой». На странице (60 замеров) одна потеря — уже 1,7%, жёлтый.
 pub const INET: Limits = Limits { ping: (60, 100), jitter: (5.0, 15.0), loss: (0.5, 2.0) };
 /// до роутера всё должно быть почти мгновенно (Wi‑Fi 2–10 мс)
 pub const GATEWAY: Limits = Limits { ping: (10, 30), jitter: (4.0, 12.0), loss: (0.5, 2.0) };
+/// Порог «старый видеодрайвер» (6 месяцев).
+pub const GPU_DRIVER_OLD_DAYS: i64 = 180;
+/// Порог высокой загрузки ОЗУ (подкачка вызывает статтеры и хрип звука).
+pub const HIGH_RAM_PCT: u8 = 88;
+/// Порог фоновой загрузки CPU одним процессом (доля всей системы 0..1).
+pub const HIGH_BG_CPU: f32 = 0.25;
+/// Порог долгой работы без перезагрузки (сутки).
+pub const LONG_UPTIME_DAYS: u32 = 14;
+/// Частота обновления диагностики железа/настроек Windows.
+pub const DIAG_REFRESH: Duration = Duration::from_secs(30);
 
 /// Единственные адреса, которые открывают кнопки страницы (кроме проверенного пути программы).
-pub const ALLOWED_URIS: [&str; 5] = ["ms-settings:windowsupdate", "steam://open/downloads", "ms-settings:gaming-gamedvr", "taskmgr", "ms-settings:storagesense"];
+pub const ALLOWED_URIS: [&str; 12] = [
+    "ms-settings:windowsupdate",
+    "steam://open/downloads",
+    "ms-settings:gaming-gamedvr",
+    "ms-settings:gaming-gamemode",
+    "ms-settings:display",
+    "ms-settings:powersleep",
+    "ms-settings:sound",
+    "taskmgr",
+    "ms-settings:storagesense",
+    "https://www.nvidia.com/drivers",
+    "https://www.amd.com/support",
+    "https://www.intel.com/content/www/us/en/download-center/home.html",
+];
 
 // раскладка страницы (её же использует ui_game)
 pub const HERO_H: f32 = 90.0;
 pub const GRAPH_H: f32 = 104.0;
+pub const SYS_BAR_H: f32 = 38.0;
 pub const LIST_HEAD_H: f32 = 18.0;
 pub const ROW_H: f32 = 38.0;
 pub const EMPTY_ROW_H: f32 = 30.0;
 pub const LAST_H: f32 = 60.0;
 pub const LAST_EMPTY_H: f32 = 44.0;
-pub const MAX_ROWS: usize = 4;
+pub const MAX_ROWS: usize = 6;
 /// item_spacing.y страницы: добавляется после каждого allocate
 const GAP: f32 = 8.0;
 
@@ -98,6 +122,50 @@ pub enum Kind {
     NvidiaReplay,
     XboxDvr,
     Build,
+    RefreshRate,
+    GpuDriver,
+    AudioBtHfp,
+    AudioRate,
+    LowRam,
+    BgCpu,
+    PowerSaver,
+    Battery,
+    GameModeOff,
+    Uptime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuVendor {
+    Nvidia,
+    Amd,
+    Intel,
+}
+
+/// Реально измеренная диагностика системы для игр (реестр + Win32 API, без догадок).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SysDiag {
+    pub gpu_name: Option<String>,
+    pub gpu_driver_ver: Option<String>,
+    pub gpu_driver_date: Option<String>,
+    pub gpu_driver_age_days: Option<i64>,
+    pub gpu_vendor: Option<GpuVendor>,
+    pub cur_hz: u32,
+    pub max_hz: u32,
+    pub mon_w: u32,
+    pub mon_h: u32,
+    pub ram_pct: u8,
+    pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
+    pub top_ram_proc: Option<(String, f32)>,
+    pub top_cpu_proc: Option<(String, f32)>,
+    pub power_saver: bool,
+    pub on_battery: bool,
+    pub power_label: Option<String>,
+    pub game_mode_off: bool,
+    pub audio_hz: u32,
+    pub audio_bt_hfp: bool,
+    pub audio_dev_name: Option<String>,
+    pub uptime_days: u32,
 }
 
 /// Куда ведёт кнопка: постоянный адрес из ALLOWED_URIS или путь найденной программы.
@@ -180,6 +248,8 @@ pub struct State {
     pub icmp_failed: bool,
     pub culprits: Vec<Culprit>,
     pub scanned: bool,
+    pub diag: SysDiag,
+    pub diag_ready: bool,
     /// Some — идёт игра, остров молчит
     pub session: Option<Live>,
     /// только сессии ≥ MIN_GAME_SECS
@@ -687,10 +757,18 @@ pub fn kind_glyph(k: Kind) -> &'static str {
         Kind::NvidiaReplay => "\u{E714}",
         Kind::XboxDvr => "\u{E722}",
         Kind::Build => "\u{E943}",
+        Kind::RefreshRate => "\u{E7F4}",
+        Kind::GpuDriver => "\u{E950}",
+        Kind::AudioBtHfp | Kind::AudioRate => "\u{E767}",
+        Kind::LowRam => "\u{E964}",
+        Kind::BgCpu => "\u{E9D9}",
+        Kind::PowerSaver | Kind::Battery => "\u{E83E}",
+        Kind::GameModeOff => "\u{E7FC}",
+        Kind::Uptime => "\u{E72C}",
     }
 }
 
-/// Короткое имя для «мешал …» (всё мужского рода).
+/// Короткое имя для «мешал …».
 pub fn kind_short(k: Kind) -> &'static str {
     match k {
         Kind::Updates => "Windows Update",
@@ -702,10 +780,20 @@ pub fn kind_short(k: Kind) -> &'static str {
         Kind::NvidiaReplay => "NVIDIA",
         Kind::XboxDvr => "Xbox Game Bar",
         Kind::Build => "сборка",
+        Kind::RefreshRate => "частота экрана",
+        Kind::GpuDriver => "драйвер GPU",
+        Kind::AudioBtHfp => "режим гарнитуры",
+        Kind::AudioRate => "частота звука",
+        Kind::LowRam => "нехватка ОЗУ",
+        Kind::BgCpu => "фоновая нагрузка",
+        Kind::PowerSaver => "экономия энергии",
+        Kind::Battery => "работа от батареи",
+        Kind::GameModeOff => "игровой режим",
+        Kind::Uptime => "работа без перезагрузки",
     }
 }
 
-/// Как выключить вручную: остров сам ничего не выключает.
+/// Как исправить вручную: остров сам ничего не меняет.
 pub fn kind_hint(k: Kind) -> &'static str {
     match k {
         Kind::Updates => "Параметры → Центр обновления → Приостановить; в «Оптимизации доставки» запретите отдачу другим ПК",
@@ -717,7 +805,190 @@ pub fn kind_hint(k: Kind) -> &'static str {
         Kind::NvidiaReplay => "Alt+Z → Запись → Мгновенный повтор → выключить",
         Kind::XboxDvr => "Параметры → Игры → Клипы → выключить запись в фоновом режиме",
         Kind::Build => "Сборка занимает все ядра — FPS проседает; дождитесь конца",
+        Kind::RefreshRate => "Параметры → Дисплей → Расширенные параметры дисплея → выберите максимальную частоту",
+        Kind::GpuDriver => "Скачайте свежий драйвер с официального сайта производителя видеокарты",
+        Kind::AudioBtHfp => "Выберите стерео-профиль наушников (Stereo), иначе звук 16 кГц с помехами и задержкой",
+        Kind::AudioRate => "Параметры звука → свойства устройства → Формат: 24 бит / 48 000 Гц убирает хрип и статтеры",
+        Kind::LowRam => "Свободной памяти почти нет — система уходит в файл подкачки, отсюда статтеры видео и звука",
+        Kind::BgCpu => "Лишняя нагрузка на CPU вызывает просадки FPS и треск звука (задержки DPC)",
+        Kind::PowerSaver => "Режим «Экономия энергии» режет частоты CPU — переключитесь на «Сбалансированный»",
+        Kind::Battery => "От батареи CPU/GPU ограничены по питанию — подключите зарядку для стабильного FPS",
+        Kind::GameModeOff => "Параметры → Игры → Игровой режим: включите, чтобы Windows не запускала фоновые задачи",
+        Kind::Uptime => "Обычное «Завершение работы» не сбрасывает ядро при быстром запуске — сделайте «Перезагрузку»",
     }
+}
+
+/// Дата драйвера из реестра Windows (`MM-DD-YYYY` или `M-D-YYYY`).
+pub fn parse_driver_date(raw: &str) -> Option<chrono::NaiveDate> {
+    let mut parts = raw.trim().split('-');
+    let m: u32 = parts.next()?.trim().parse().ok()?;
+    let d: u32 = parts.next()?.trim().parse().ok()?;
+    let y: i32 = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() || !(1990..=2100).contains(&y) {
+        return None;
+    }
+    chrono::NaiveDate::from_ymd_opt(y, m, d)
+}
+
+pub fn is_virtual_gpu(desc: &str) -> bool {
+    let s = desc.to_lowercase();
+    s.trim().is_empty()
+        || ["basic display", "basic render", "virtual", "parsec", "vmware", "virtualbox", "remote desktop", "citrix", "spacedesk", "indirect", "meta virtual", "mirage"]
+            .iter()
+            .any(|bad| s.contains(bad))
+}
+
+pub fn detect_gpu_vendor(provider: &str, desc: &str) -> Option<GpuVendor> {
+    let both = format!("{} {}", provider.to_lowercase(), desc.to_lowercase());
+    if both.contains("nvidia") || both.contains("geforce") || both.contains("rtx") || both.contains("gtx") {
+        Some(GpuVendor::Nvidia)
+    } else if both.contains("amd") || both.contains("advanced micro devices") || both.contains("radeon") {
+        Some(GpuVendor::Amd)
+    } else if both.contains("intel") {
+        Some(GpuVendor::Intel)
+    } else {
+        None
+    }
+}
+
+pub fn vendor_driver_uri(v: GpuVendor) -> &'static str {
+    match v {
+        GpuVendor::Nvidia => "https://www.nvidia.com/drivers",
+        GpuVendor::Amd => "https://www.amd.com/support",
+        GpuVendor::Intel => "https://www.intel.com/content/www/us/en/download-center/home.html",
+    }
+}
+
+pub fn short_gpu_name(desc: &str) -> String {
+    let mut s = desc.trim();
+    for pref in ["NVIDIA ", "AMD ", "Intel(R) ", "Intel "] {
+        if let Some(rest) = s.strip_prefix(pref) {
+            s = rest;
+        }
+    }
+    s.replace("GeForce ", "").replace("Radeon ", "").replace(" Laptop GPU", "").trim().to_string()
+}
+
+pub fn is_bt_hfp(name: &str) -> bool {
+    let s = name.to_lowercase();
+    s.contains("hands-free") || s.contains("ag audio") || s.contains("headset audio gateway")
+}
+
+pub fn is_system_proc(name: &str) -> bool {
+    let s = name.trim().to_lowercase();
+    matches!(
+        s.as_str(),
+        "" | "system" | "system idle process" | "idle" | "memory compression" | "registry" | "ostrovok" | "dwm" | "csrss" | "audiodg" | "smss" | "lsass" | "wininit" | "services"
+    )
+}
+
+/// Диагностические проблемы по реально измеренным показателям железа и Windows.
+pub fn diag_culprits(d: &SysDiag) -> Vec<Culprit> {
+    let mut out = Vec::new();
+    if d.cur_hz > 0 && d.max_hz >= d.cur_hz.saturating_add(15) {
+        out.push(Culprit {
+            kind: Kind::RefreshRate,
+            title: format!("Экран работает на {} Гц вместо {} Гц", d.cur_hz, d.max_hz),
+            detail: if d.mon_w > 0 && d.mon_h > 0 { format!("при {}×{}", d.mon_w, d.mon_h) } else { "доступна более высокая частота".into() },
+            open: Some(Open::Uri("ms-settings:display")),
+            sure: true,
+        });
+    }
+    if let Some(age) = d.gpu_driver_age_days.filter(|&a| a >= GPU_DRIVER_OLD_DAYS) {
+        let months = (age / 30).max(6);
+        let gpu = d.gpu_name.as_deref().map(short_gpu_name).filter(|s| !s.is_empty()).unwrap_or_else(|| "Видеокарта".into());
+        let ver = d.gpu_driver_ver.as_deref().unwrap_or("");
+        let detail = match (ver.is_empty(), d.gpu_driver_date.as_deref()) {
+            (false, Some(dt)) => format!("{gpu} · {ver} от {dt} ({months} мес.)"),
+            (false, None) => format!("{gpu} · {ver} ({months} мес.)"),
+            _ => format!("{gpu} · старше {months} мес."),
+        };
+        let uri = d.gpu_vendor.map(vendor_driver_uri).unwrap_or("ms-settings:windowsupdate");
+        out.push(Culprit {
+            kind: Kind::GpuDriver,
+            title: "Старый драйвер видеокарты".into(),
+            detail,
+            open: Some(Open::Uri(uri)),
+            sure: false,
+        });
+    }
+    if d.audio_bt_hfp {
+        out.push(Culprit {
+            kind: Kind::AudioBtHfp,
+            title: "Звук идёт через Bluetooth Hands-Free".into(),
+            detail: d.audio_dev_name.clone().unwrap_or_else(|| "моно 16 кГц".into()),
+            open: Some(Open::Uri("ms-settings:sound")),
+            sure: true,
+        });
+    } else if d.audio_hz >= 192_000 {
+        out.push(Culprit {
+            kind: Kind::AudioRate,
+            title: format!("Слишком высокая частота звука ({} кГц)", d.audio_hz / 1000),
+            detail: d.audio_dev_name.clone().unwrap_or_else(|| "возможны хрип и статтеры".into()),
+            open: Some(Open::Uri("ms-settings:sound")),
+            sure: false,
+        });
+    }
+    if d.ram_pct >= HIGH_RAM_PCT && d.ram_total_gb > 0.0 {
+        let who = match &d.top_ram_proc {
+            Some((name, gb)) => format!("{:.1}/{:.0} ГБ · больше всех: {name} ({gb:.1} ГБ)", d.ram_used_gb, d.ram_total_gb),
+            None => format!("{:.1}/{:.0} ГБ занято", d.ram_used_gb, d.ram_total_gb),
+        };
+        out.push(Culprit {
+            kind: Kind::LowRam,
+            title: format!("ОЗУ заполнена на {}%", d.ram_pct),
+            detail: who,
+            open: Some(Open::Uri("taskmgr")),
+            sure: true,
+        });
+    }
+    if let Some((ref name, frac)) = d.top_cpu_proc {
+        if frac >= HIGH_BG_CPU {
+            out.push(Culprit {
+                kind: Kind::BgCpu,
+                title: format!("{name} грузит процессор в фоне"),
+                detail: format!("{:.0}% CPU · может вызывать статтеры видео и звука", frac * 100.0),
+                open: Some(Open::Uri("taskmgr")),
+                sure: true,
+            });
+        }
+    }
+    if d.power_saver {
+        out.push(Culprit {
+            kind: Kind::PowerSaver,
+            title: "Включена «Экономия энергии»".into(),
+            detail: "частоты CPU занижены".into(),
+            open: Some(Open::Uri("ms-settings:powersleep")),
+            sure: true,
+        });
+    } else if d.on_battery {
+        out.push(Culprit {
+            kind: Kind::Battery,
+            title: "Ноутбук работает от батареи".into(),
+            detail: "лимиты CPU/GPU снижены".into(),
+            open: Some(Open::Uri("ms-settings:powersleep")),
+            sure: false,
+        });
+    }
+    if d.game_mode_off {
+        out.push(Culprit {
+            kind: Kind::GameModeOff,
+            title: "Игровой режим Windows выключен".into(),
+            detail: "фон может мешать играм".into(),
+            open: Some(Open::Uri("ms-settings:gaming-gamemode")),
+            sure: false,
+        });
+    }
+    if d.uptime_days >= LONG_UPTIME_DAYS {
+        out.push(Culprit {
+            kind: Kind::Uptime,
+            title: format!("Система не перезагружалась {} дн.", d.uptime_days),
+            detail: "возможны накопленные сбои драйверов и звука".into(),
+            open: None,
+            sure: false,
+        });
+    }
+    out
 }
 
 /// Процессы установки обновлений Windows и как их показать.
@@ -913,6 +1184,7 @@ pub fn open_label(o: &Open) -> &'static str {
     match o {
         Open::Uri(u) if u.starts_with("ms-settings:") => "Параметры",
         Open::Uri(u) if u.starts_with("steam://") => "Загрузки",
+        Open::Uri(u) if u.starts_with("https://") => "Скачать",
         Open::Uri("taskmgr") => "Диспетчер",
         _ => "Открыть",
     }
@@ -924,8 +1196,15 @@ pub fn open_tip(o: &Open) -> String {
         Open::Uri("ms-settings:windowsupdate") => "Открыть «Центр обновления Windows»".into(),
         Open::Uri("steam://open/downloads") => "Открыть загрузки Steam".into(),
         Open::Uri("ms-settings:gaming-gamedvr") => "Открыть «Игры → Клипы» в параметрах".into(),
+        Open::Uri("ms-settings:gaming-gamemode") => "Открыть «Игры → Игровой режим»".into(),
+        Open::Uri("ms-settings:display") => "Открыть параметры дисплея и частоты обновления".into(),
+        Open::Uri("ms-settings:powersleep") => "Открыть параметры питания".into(),
+        Open::Uri("ms-settings:sound") => "Открыть параметры звука".into(),
         Open::Uri("taskmgr") => "Открыть диспетчер задач".into(),
         Open::Uri("ms-settings:storagesense") => "Открыть «Память устройства» — там видно, чем занят диск".into(),
+        Open::Uri("https://www.nvidia.com/drivers") => "Открыть официальный сайт драйверов NVIDIA".into(),
+        Open::Uri("https://www.amd.com/support") => "Открыть официальный сайт драйверов AMD".into(),
+        Open::Uri("https://www.intel.com/content/www/us/en/download-center/home.html") => "Открыть официальный сайт драйверов Intel".into(),
         Open::Uri(u) => format!("Открыть {u}"),
         Open::Exe(p) => format!("Открыть {}", p.rsplit('\\').next().unwrap_or(p)),
     }
@@ -1055,7 +1334,7 @@ pub fn summary_line(s: &Summary) -> String {
 pub fn page_height(rows: usize, has_game: bool) -> f32 {
     let n = rows.min(MAX_ROWS);
     let list = if n == 0 { EMPTY_ROW_H } else { n as f32 * ROW_H + (n - 1) as f32 * GAP };
-    104.0 + HERO_H + GAP + GRAPH_H + GAP + 2.0 + LIST_HEAD_H + GAP + list + GAP + 2.0 + if has_game { LAST_H } else { LAST_EMPTY_H }
+    104.0 + HERO_H + GAP + GRAPH_H + GAP + SYS_BAR_H + GAP + 2.0 + LIST_HEAD_H + GAP + list + GAP + 2.0 + if has_game { LAST_H } else { LAST_EMPTY_H }
 }
 
 /// Для снимков: образцы замеров, помех и последней игры (без случайностей).
@@ -1079,6 +1358,31 @@ pub fn fill_demo(s: &mut State) {
     // Steam в образце — с флагом в реестре и без скорости: строка «обновление в очереди»
     s.culprits = detect(&procs, &Flags { wu_service: true, steam_updating: true, clips_module: true, xbox_bg: false });
     s.scanned = true;
+    s.diag = SysDiag {
+        gpu_name: Some("NVIDIA GeForce RTX 4060".into()),
+        gpu_driver_ver: Some("32.0.15.6636".into()),
+        gpu_driver_date: Some("12-05-2025".into()),
+        gpu_driver_age_days: Some(23),
+        gpu_vendor: Some(GpuVendor::Nvidia),
+        cur_hz: 144,
+        max_hz: 144,
+        mon_w: 1920,
+        mon_h: 1080,
+        ram_pct: 52,
+        ram_used_gb: 8.3,
+        ram_total_gb: 16.0,
+        top_ram_proc: Some(("Chrome".into(), 2.1)),
+        top_cpu_proc: None,
+        power_saver: false,
+        on_battery: false,
+        power_label: Some("Сбалансир.".into()),
+        game_mode_off: false,
+        audio_hz: 48_000,
+        audio_bt_hfp: false,
+        audio_dev_name: Some("Наушники".into()),
+        uptime_days: 2,
+    };
+    s.diag_ready = true;
     s.last = Some(demo_summary());
 }
 
@@ -1277,6 +1581,174 @@ fn xbox_bg_record() -> bool {
     let get = |path: &str, name: &str| hk.open_subkey(path).ok().and_then(|k| k.get_value::<u32, _>(name).ok());
     const DVR: &str = r"Software\Microsoft\Windows\CurrentVersion\GameDVR";
     xbox_bg(get(r"System\GameConfigStore", "GameDVR_Enabled"), get(DVR, "AppCaptureEnabled"), get(DVR, "HistoricalCaptureEnabled"))
+}
+
+/// Читает реальный видеоадаптер (предпочитает дискретную NVIDIA/AMD) и дату/версию драйвера из реестра.
+fn collect_gpu() -> (Option<String>, Option<String>, Option<String>, Option<i64>, Option<GpuVendor>) {
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    let Ok(class) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002e10318}") else {
+        return (None, None, None, None, None);
+    };
+    let today = chrono::Local::now().date_naive();
+    let mut best: Option<(u8, String, String, String, Option<i64>, Option<GpuVendor>)> = None;
+    for i in 0..10 {
+        let sub_name = format!("{i:04}");
+        let Ok(sub) = class.open_subkey(&sub_name) else { continue };
+        let desc: String = sub.get_value("DriverDesc").unwrap_or_default();
+        if is_virtual_gpu(&desc) {
+            continue;
+        }
+        let provider: String = sub.get_value("ProviderName").unwrap_or_default();
+        let ver: String = sub.get_value("DriverVersion").unwrap_or_default();
+        let date_str: String = sub.get_value("DriverDate").unwrap_or_default();
+        let vendor = detect_gpu_vendor(&provider, &desc);
+        let age = parse_driver_date(&date_str).map(|d| today.signed_duration_since(d).num_days().max(0));
+        // Приоритет: дискретная NVIDIA/AMD выше встроенной Intel.
+        let prio = match vendor {
+            Some(GpuVendor::Nvidia) | Some(GpuVendor::Amd) => 2,
+            Some(GpuVendor::Intel) => 1,
+            None => 0,
+        };
+        if best.as_ref().is_none_or(|b| prio > b.0) {
+            best = Some((prio, desc, ver, date_str, age, vendor));
+        }
+    }
+    match best {
+        Some((_, desc, ver, date_str, age, vendor)) => {
+            let ver = (!ver.trim().is_empty()).then_some(ver.trim().to_string());
+            let date_str = (!date_str.trim().is_empty()).then_some(date_str.trim().to_string());
+            (Some(desc), ver, date_str, age, vendor)
+        }
+        None => (None, None, None, None, None),
+    }
+}
+
+/// Текущая и максимальная поддерживаемая частота экрана при текущем разрешении.
+fn collect_display_hz() -> (u32, u32, u32, u32) {
+    use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE};
+    unsafe {
+        let mut cur = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        if !EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut cur).as_bool() {
+            return (0, 0, 0, 0);
+        }
+        let (w, h, cur_hz) = (cur.dmPelsWidth, cur.dmPelsHeight, cur.dmDisplayFrequency);
+        let mut max_hz = cur_hz;
+        let mut idx = 0u32;
+        while idx < 512 {
+            let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+            if !EnumDisplaySettingsW(None, ENUM_DISPLAY_SETTINGS_MODE(idx), &mut mode).as_bool() {
+                break;
+            }
+            if mode.dmPelsWidth == w && mode.dmPelsHeight == h && mode.dmDisplayFrequency > max_hz && mode.dmDisplayFrequency <= 1000 {
+                max_hz = mode.dmDisplayFrequency;
+            }
+            idx += 1;
+        }
+        (cur_hz, max_hz, w, h)
+    }
+}
+
+/// Загрузка ОЗУ и самый тяжёлый пользовательский процесс (кроме самой игры и системных).
+fn collect_ram(game_exe: &str) -> (u8, f32, f32, Option<(String, f32)>) {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut mem).is_ok() };
+    if !ok || mem.ullTotalPhys == 0 {
+        return (0, 0.0, 0.0, None);
+    }
+    let total_gb = mem.ullTotalPhys as f64 / (1u64 << 30) as f64;
+    let used_gb = mem.ullTotalPhys.saturating_sub(mem.ullAvailPhys) as f64 / (1u64 << 30) as f64;
+    let pct = mem.dwMemoryLoad.min(100) as u8;
+    let game_stem = crate::sys::pretty_name(game_exe).to_lowercase();
+    let top_ram = if pct >= HIGH_RAM_PCT {
+        crate::sys::top_memory(8)
+            .into_iter()
+            .find(|(n, _)| !is_system_proc(n) && (game_stem.is_empty() || n.to_lowercase() != game_stem))
+            .map(|(n, bytes)| (n, bytes as f32 / (1u64 << 30) as f32))
+    } else {
+        None
+    };
+    (pct, used_gb as f32, total_gb as f32, top_ram)
+}
+
+/// Активная схема питания и работа от батареи (через реестр и GetSystemPowerStatus).
+fn collect_power() -> (bool, bool, Option<String>) {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+    let mut sps = SYSTEM_POWER_STATUS::default();
+    let on_battery = unsafe { GetSystemPowerStatus(&mut sps).is_ok() } && sps.ACLineStatus == 0;
+    let guid = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("ActivePowerScheme").ok())
+        .map(|s| s.trim().trim_matches(['{', '}']).to_lowercase());
+    let (saver, scheme_label) = match guid.as_deref() {
+        Some("a1841308-3541-4fab-bc81-f71556f20b4a") => (true, Some("Экономия")),
+        Some("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c") | Some("e9a42b02-d5df-448d-aa00-03f14749eb61") => (false, Some("Макс.")),
+        Some("381b4222-f694-41f0-9685-ff5bb260df2e") => (false, Some("Сбалансир.")),
+        Some(_) => (false, Some("Своя")),
+        None => (false, None),
+    };
+    let label = if on_battery {
+        Some("Батарея".to_string())
+    } else {
+        scheme_label.map(str::to_string)
+    };
+    (saver, on_battery, label)
+}
+
+/// Явно ли выключен «Игровой режим Windows» (только чтение HKCU).
+fn collect_game_mode_off() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\GameBar")
+        .ok()
+        .and_then(|k| k.get_value::<u32, _>("AutoGameModeEnabled").ok())
+        == Some(0)
+}
+
+fn collect_uptime_days() -> u32 {
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    let ms = unsafe { GetTickCount64() };
+    (ms / 86_400_000) as u32
+}
+
+fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>) -> SysDiag {
+    let (gpu_name, gpu_driver_ver, gpu_driver_date, gpu_driver_age_days, gpu_vendor) = collect_gpu();
+    let (cur_hz, max_hz, mon_w, mon_h) = collect_display_hz();
+    let (ram_pct, ram_used_gb, ram_total_gb, top_ram_proc) = collect_ram(game_exe);
+    let (power_saver, on_battery, power_label) = collect_power();
+    let game_mode_off = collect_game_mode_off();
+    let (audio_dev_name, audio_hz) = match crate::sys::default_audio_info() {
+        Some((name, hz)) => (Some(name), hz),
+        None => (None, 0),
+    };
+    let audio_bt_hfp = audio_dev_name.as_deref().is_some_and(is_bt_hfp);
+    let uptime_days = collect_uptime_days();
+    SysDiag {
+        gpu_name,
+        gpu_driver_ver,
+        gpu_driver_date,
+        gpu_driver_age_days,
+        gpu_vendor,
+        cur_hz,
+        max_hz,
+        mon_w,
+        mon_h,
+        ram_pct,
+        ram_used_gb,
+        ram_total_gb,
+        top_ram_proc,
+        top_cpu_proc,
+        power_saver,
+        on_battery,
+        power_label,
+        game_mode_off,
+        audio_hz,
+        audio_bt_hfp,
+        audio_dev_name,
+        uptime_days,
+    }
 }
 
 /// pid процесса переднего окна. Своё окно или окна нет — 0.
@@ -1481,6 +1953,10 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
     let mut game: Option<Owned> = None;
     let mut scanner = Scanner::default();
     let mut last_scan: Option<Instant> = None;
+    let mut last_diag: Option<Instant> = None;
+    let mut prev_cpu: Option<(HashMap<String, u64>, Instant)> = None;
+    let mut last_top_cpu: Option<(String, f32)> = None;
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     // прошлый тик наблюдения: большой разрыв — компьютер спал
     let mut prev_tick: Option<Instant> = None;
     loop {
@@ -1546,8 +2022,19 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
             }
         }
         if let Some(every) = scan_every(visible, tracker.active()) {
+            let game_exe_now = tracker.pid().map(|(_, e)| e.to_string()).unwrap_or_default();
             if last_scan.is_none_or(|t| t.elapsed() >= every) {
                 last_scan = Some(Instant::now());
+                let cur_cpu = crate::sys::proc_times();
+                let now_cpu = Instant::now();
+                if let Some((ref prev_map, prev_at)) = prev_cpu {
+                    let dt_100ns = now_cpu.saturating_duration_since(prev_at).as_nanos() as u64 / 100;
+                    let game_stem = crate::sys::pretty_name(&game_exe_now).to_lowercase();
+                    last_top_cpu = crate::sys::cpu_top(prev_map, &cur_cpu, dt_100ns, cores, 8)
+                        .into_iter()
+                        .find(|(n, _)| !is_system_proc(n) && (game_stem.is_empty() || n.to_lowercase() != game_stem));
+                }
+                prev_cpu = Some((cur_cpu, now_cpu));
                 let list = scanner.run();
                 match state.lock() {
                     Ok(mut s) => {
@@ -1555,7 +2042,22 @@ fn watch_loop(state: &Mutex<State>, ctx: &eframe::egui::Context, sessions: bool)
                             l.note(&list);
                         }
                         s.culprits = list;
+                        s.diag.top_cpu_proc = last_top_cpu.clone();
                         s.scanned = true;
+                    }
+                    Err(_) => return,
+                }
+                if visible {
+                    ctx.request_repaint();
+                }
+            }
+            if last_diag.is_none_or(|t| t.elapsed() >= DIAG_REFRESH) {
+                last_diag = Some(Instant::now());
+                let diag = collect_diag(&game_exe_now, last_top_cpu.clone());
+                match state.lock() {
+                    Ok(mut s) => {
+                        s.diag = diag;
+                        s.diag_ready = true;
                     }
                     Err(_) => return,
                 }
@@ -2311,7 +2813,10 @@ mod tests {
     #[test]
     fn kind_texts_present() {
         use Kind::*;
-        for k in [Updates, Torrent, Steam, Launcher, OneDrive, DiscordClips, NvidiaReplay, XboxDvr, Build] {
+        for k in [
+            Updates, Torrent, Steam, Launcher, OneDrive, DiscordClips, NvidiaReplay, XboxDvr, Build,
+            RefreshRate, GpuDriver, AudioBtHfp, AudioRate, LowRam, BgCpu, PowerSaver, Battery, GameModeOff, Uptime,
+        ] {
             assert!(!kind_glyph(k).is_empty() && !kind_short(k).is_empty() && !kind_hint(k).is_empty());
         }
         assert_eq!(kind_short(Updates), "Windows Update");
@@ -2431,15 +2936,89 @@ mod tests {
 
     #[test]
     fn page_height_matches_layout() {
-        assert_eq!(page_height(0, false), 426.0);
-        assert_eq!(page_height(1, true), 450.0);
-        assert_eq!(page_height(4, true), 588.0);
-        assert_eq!(page_height(9, true), page_height(4, true));
+        assert_eq!(page_height(0, false), 472.0);
+        assert_eq!(page_height(1, true), 496.0);
+        assert_eq!(page_height(6, true), 726.0);
+        assert_eq!(page_height(9, true), page_height(6, true));
         // та же сумма, что набирает ui_game: allocate + item_spacing 8 после каждого + два add_space(2)
         let list = |n: usize| if n == 0 { EMPTY_ROW_H } else { n as f32 * ROW_H + (n - 1) as f32 * GAP };
-        let manual = |n: usize, last: f32| 104.0 + HERO_H + GAP + GRAPH_H + GAP + 2.0 + LIST_HEAD_H + GAP + list(n) + GAP + 2.0 + last;
+        let manual = |n: usize, last: f32| 104.0 + HERO_H + GAP + GRAPH_H + GAP + SYS_BAR_H + GAP + 2.0 + LIST_HEAD_H + GAP + list(n) + GAP + 2.0 + last;
         assert_eq!(page_height(2, false), manual(2, LAST_EMPTY_H));
         assert_eq!(page_height(3, true), manual(3, LAST_H));
+    }
+
+    #[test]
+    fn diag_helpers_and_culprits() {
+        assert_eq!(parse_driver_date("11-05-2025"), chrono::NaiveDate::from_ymd_opt(2025, 11, 5));
+        assert_eq!(parse_driver_date("6-4-2024"), chrono::NaiveDate::from_ymd_opt(2024, 6, 4));
+        assert_eq!(parse_driver_date("bad"), None);
+        assert!(is_virtual_gpu("Microsoft Basic Display Adapter"));
+        assert!(is_virtual_gpu("Parsec Virtual Display Adapter"));
+        assert!(!is_virtual_gpu("NVIDIA GeForce RTX 4060"));
+        assert_eq!(detect_gpu_vendor("NVIDIA", "GeForce RTX 3060"), Some(GpuVendor::Nvidia));
+        assert_eq!(detect_gpu_vendor("Advanced Micro Devices, Inc.", "AMD Radeon RX 7800 XT"), Some(GpuVendor::Amd));
+        assert_eq!(detect_gpu_vendor("Intel Corporation", "Intel(R) Iris(R) Xe Graphics"), Some(GpuVendor::Intel));
+        assert!(is_bt_hfp("Headset (WH-1000XM5 Hands-Free AG Audio)"));
+        assert!(!is_bt_hfp("Headphones (WH-1000XM5 Stereo)"));
+        assert!(is_system_proc("System Idle Process") && is_system_proc("ostrovok") && !is_system_proc("Chrome"));
+
+        // Чистая система — 0 советов.
+        let clean = SysDiag {
+            gpu_name: Some("NVIDIA GeForce RTX 4060".into()),
+            gpu_driver_age_days: Some(30),
+            gpu_vendor: Some(GpuVendor::Nvidia),
+            cur_hz: 144,
+            max_hz: 144,
+            ram_pct: 55,
+            ram_total_gb: 16.0,
+            audio_hz: 48_000,
+            uptime_days: 2,
+            ..Default::default()
+        };
+        assert!(diag_culprits(&clean).is_empty());
+
+        // Проблемная система — только реальные факты, каждый URI разрешён.
+        let bad = SysDiag {
+            gpu_name: Some("AMD Radeon RX 6700 XT".into()),
+            gpu_driver_ver: Some("31.0.24002.92".into()),
+            gpu_driver_date: Some("01-10-2024".into()),
+            gpu_driver_age_days: Some(360),
+            gpu_vendor: Some(GpuVendor::Amd),
+            cur_hz: 60,
+            max_hz: 165,
+            mon_w: 1920,
+            mon_h: 1080,
+            ram_pct: 92,
+            ram_used_gb: 14.7,
+            ram_total_gb: 16.0,
+            top_ram_proc: Some(("Chrome".into(), 4.2)),
+            top_cpu_proc: Some(("Obs64".into(), 0.34)),
+            power_saver: true,
+            game_mode_off: true,
+            audio_hz: 192_000,
+            uptime_days: 21,
+            ..Default::default()
+        };
+        let cs = diag_culprits(&bad);
+        assert_eq!(
+            kinds(&cs),
+            vec![
+                Kind::RefreshRate,
+                Kind::GpuDriver,
+                Kind::AudioRate,
+                Kind::LowRam,
+                Kind::BgCpu,
+                Kind::PowerSaver,
+                Kind::GameModeOff,
+                Kind::Uptime,
+            ]
+        );
+        for c in &cs {
+            assert!(!hits_network(c.kind), "диагностика не должна винить сеть");
+            if let Some(Open::Uri(u)) = &c.open {
+                assert!(ALLOWED_URIS.contains(u), "{u}");
+            }
+        }
     }
 
     #[test]
