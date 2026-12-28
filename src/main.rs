@@ -3304,15 +3304,16 @@ impl App {
         }
         ui.add_space(8.0);
         // ── единый ряд полезных ПК-действий: ровные плашки на всю ширину, без висячих кружков
-        const ACTIONS: [(&str, &str, &str); 5] = [
+        const ACTIONS: [(&str, &str, &str); 6] = [
             ("region", "\u{E7A8}", "Снимок"),
+            ("ocr", "\u{E8D2}", "Текст"),
             ("mixer", "\u{E9E9}", "Микшер"),
             ("game", "\u{E7FC}", "Пинг"),
             ("clip", "\u{E77F}", "Буфер"),
-            ("dnd", "\u{E708}", "Не бесп."),
+            ("dnd", "\u{E708}", "Тишина"),
         ];
         let (act_row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let gap = 8.0;
+        let gap = 6.0;
         let aw = (act_row.width() - gap * (ACTIONS.len() - 1) as f32) / ACTIONS.len() as f32;
         let mut act = "";
         for (i, (id, glyph, label)) in ACTIONS.iter().enumerate() {
