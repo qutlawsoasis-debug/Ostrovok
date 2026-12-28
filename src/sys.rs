@@ -3049,8 +3049,8 @@ pub fn set_window_shape(hwnd: isize, parts: &[ShapePart]) {
             }
         }
         // после SetWindowRgn регион принадлежит системе — удалять его нельзя (только если не принят).
-        // Без перерисовки: egui и так рисует следующий кадр, лишняя перерисовка давала мигание края
-        if SetWindowRgn(h, all, false) == 0 {
+        // bRedraw = true гарантирует немедленное обновление рамки в DWM на видеокартах AMD/Intel.
+        if SetWindowRgn(h, all, true) == 0 {
             let _ = DeleteObject(all);
         }
     }

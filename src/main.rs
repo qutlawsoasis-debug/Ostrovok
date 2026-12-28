@@ -5612,7 +5612,10 @@ impl App {
         };
         let accordion = |ui: &mut egui::Ui, id_key: &str, title: &str, subtitle: &str, default_open: bool, add: &mut dyn FnMut(&mut egui::Ui)| {
             let id = ui.id().with(("acc", id_key));
+            let h_id = id.with("full_h");
             let mut open = ui.ctx().data_mut(|d| *d.get_temp_mut_or(id, default_open));
+            let raw_t = ui.ctx().animate_bool_with_time(id.with("anim"), open, 0.22);
+            let ease = 1.0 - (1.0 - raw_t).powi(3);
             egui::Frame::none()
                 .fill(rgba(255, 255, 255, if open { 9 } else { 7 }))
                 .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, if open { 22 } else { 15 })))
@@ -5629,16 +5632,39 @@ impl App {
                     if !subtitle.is_empty() {
                         p.text(pos2(hr.left(), hr.top() + 29.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(10.5), dim());
                     }
-                    let chev = if open { "▾" } else { "▸" };
-                    p.text(pos2(hr.right() - 2.0, hr.center().y), Align2::RIGHT_CENTER, chev, semi(12.5), mix(dim(), fg(), 0.55 + 0.45 * hov));
+                    // Вращающаяся стрелка-шеврон (плавный поворот от 0° до 90°)
+                    let cc = pos2(hr.right() - 7.0, hr.center().y);
+                    let ang = std::f32::consts::FRAC_PI_2 * ease;
+                    let (sn, cs) = ang.sin_cos();
+                    let rot = |v: Vec2| cc + vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+                    let chev_col = mix(dim(), fg(), 0.55 + 0.45 * hov);
+                    p.line_segment([rot(vec2(-2.2, -4.0)), rot(vec2(2.2, 0.0))], Stroke::new(1.5_f32, chev_col));
+                    p.line_segment([rot(vec2(2.2, 0.0)), rot(vec2(-2.2, 4.0))], Stroke::new(1.5_f32, chev_col));
                     if resp.clicked() {
                         open = !open;
                         ui.ctx().data_mut(|d| d.insert_temp(id, open));
                     }
-                    if open {
+                    if raw_t > 0.005 {
+                        let full_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(160.0);
+                        let vis_h = (full_h * ease).max(1.0);
                         let (dr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                        ui.painter().line_segment([pos2(dr.left(), dr.center().y), pos2(dr.right(), dr.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 13)));
-                        add(ui);
+                        let da = (13.0 * ease) as u8;
+                        ui.painter().line_segment([pos2(dr.left(), dr.center().y), pos2(dr.right(), dr.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, da)));
+                        let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), vis_h), Sense::hover());
+                        let clip = slot;
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(slot.min, vec2(slot.width(), full_h.max(600.0)))));
+                        child.set_clip_rect(clip.intersect(ui.clip_rect()));
+                        child.set_opacity(ease);
+                        child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        let top_y = child.cursor().top();
+                        add(&mut child);
+                        let measured = (child.min_rect().bottom() - top_y).max(1.0);
+                        if (measured - full_h).abs() > 0.5 && raw_t >= 0.05 {
+                            ui.ctx().data_mut(|d| d.insert_temp(h_id, measured));
+                        }
+                        if raw_t < 0.999 {
+                            ui.ctx().request_repaint();
+                        }
                     }
                 });
         };
@@ -6143,12 +6169,12 @@ impl App {
         // ── ЕДИНЫЙ ПОДВАЛ НА ВСЮ ШИРИНУ
         let body_bottom = left_y.max(right_y);
         ui.allocate_space(vec2(total_w, (body_bottom - col_top.y).max(0.0) + 12.0));
-        // Если пользователь раскрыл аккордеон, плавно растим/сжимаем общую высоту панели настроек
-        let want_total = (body_bottom - col_top.y).max(0.0) + 114.0;
-        let base_h = 626.0 + if self.cfg.lyrics { 36.0 } else { 0.0 } + if !self.is_installed { 58.0 } else { 0.0 };
+        // Точно подгоняем высоту панели под фактический низ футера (без пустоты снизу)
+        let want_total = (body_bottom - col_top.y).max(0.0) + 106.0;
+        let base_h = 540.0;
         let need_grow = (want_total - base_h).max(0.0);
         let cur_grow = self.page_grow.get(&(Tab::Settings as u8)).copied().unwrap_or(0.0);
-        if (need_grow - cur_grow).abs() > 1.5 {
+        if (need_grow - cur_grow).abs() > 1.0 {
             self.page_grow.insert(Tab::Settings as u8, need_grow);
             ctx.request_repaint();
         }
@@ -7986,14 +8012,7 @@ impl App {
             Tab::Inbox => 380.0,
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
-            Tab::Settings => {
-                // Высота под сбалансированные колонки + сворачиваемые аккордеоны (динамически подстраивается)
-                let ctx = egui::Context::default();
-                let _ = ctx;
-                let base_h = 626.0 + if self.cfg.lyrics { 36.0 } else { 0.0 };
-                let extra_inst = if !self.is_installed { 58.0 } else { 0.0 };
-                base_h + extra_inst
-            }
+            Tab::Settings => 540.0,
         }
     }
 
