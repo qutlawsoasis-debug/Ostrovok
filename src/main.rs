@@ -68,12 +68,16 @@ struct Theme {
 const DARK_FG: [u8; 3] = [244, 246, 250];
 const DARK_DIM: [u8; 3] = [148, 154, 166];
 
-const THEMES: [Theme; 5] = [
+const THEMES: [Theme; 9] = [
     Theme { name: "Графит", accent: [232, 236, 244], glass: [14, 15, 18], fg: DARK_FG, dim: DARK_DIM, flat: false },
     Theme { name: "Индиго", accent: [152, 168, 255], glass: [12, 13, 19], fg: DARK_FG, dim: [146, 152, 168], flat: false },
     Theme { name: "Нефрит", accent: [118, 210, 176], glass: [11, 16, 15], fg: DARK_FG, dim: [144, 158, 154], flat: false },
     Theme { name: "Янтарь", accent: [232, 172, 108], glass: [17, 16, 15], fg: [246, 242, 236], dim: [160, 154, 146], flat: false },
     Theme { name: "OLED", accent: [238, 240, 246], glass: [5, 5, 7], fg: [248, 249, 252], dim: [138, 142, 152], flat: true },
+    Theme { name: "Сакура", accent: [244, 152, 188], glass: [19, 12, 16], fg: [248, 244, 246], dim: [164, 148, 156], flat: false },
+    Theme { name: "Океан", accent: [96, 200, 240], glass: [10, 15, 22], fg: DARK_FG, dim: [142, 158, 172], flat: false },
+    Theme { name: "Сирень", accent: [192, 154, 255], glass: [15, 12, 22], fg: DARK_FG, dim: [154, 146, 170], flat: false },
+    Theme { name: "Мята", accent: [110, 232, 198], glass: [10, 17, 16], fg: DARK_FG, dim: [140, 162, 158], flat: false },
 ];
 
 /// Номер выбранной темы. Цвета читают отовсюду, поэтому он общий.
@@ -2663,103 +2667,7 @@ impl App {
             }
             return;
         }
-        let f = Face { p, emo, look, blink, mid: cx };
-        match self.cfg.character {
-            1 => {
-                // робот: антенна с огоньком, тёмный экран со светящимися глазами, рот-эквалайзер
-                p.line_segment([pos2(cx, y - 7.0), pos2(cx, y - 10.0)], Stroke::new(1.2_f32, white));
-                let on = (t * if music { 12.0 } else { 3.0 }).sin() > 0.0 && emo != Emotion::Sleepy;
-                p.circle_filled(pos2(cx, y - 10.5), 1.6, if on { accent() } else { white });
-                p.rect_filled(Rect::from_min_size(pos2(cx - 10.0, y - 7.0), vec2(20.0, 15.0)), Rounding::same(4.5), white);
-                p.rect_filled(Rect::from_min_size(pos2(cx - 8.0, y - 5.0), vec2(16.0, 8.0)), Rounding::same(2.5), ink);
-                let eh = if emo == Emotion::Happy { 1.2 } else if emo == Emotion::Sleepy { 0.9 } else { 3.6 * (1.0 - blink) }.max(0.8);
-                let (ox, oy) = (look.x * 1.3, look.y * 0.8);
-                for x0 in [cx - 5.6, cx + 2.4] {
-                    p.rect_filled(Rect::from_min_size(pos2(x0 + ox, y - 1.0 - eh / 2.0 + oy), vec2(3.2, eh)), Rounding::same(1.0), accent());
-                }
-                for i in 0..4 {
-                    let mh = if music { 0.8 + (t * 9.0 + i as f32 * 1.3).sin().abs() * 2.2 } else { 0.9 };
-                    p.rect_filled(Rect::from_min_size(pos2(cx - 4.4 + i as f32 * 2.4, y + 6.4 - mh), vec2(1.5, mh)), Rounding::ZERO, ink);
-                }
-            }
-            2 => {
-                // кот: уши иногда подёргиваются, розовый нос, усы
-                let twitch = if (t * 1.3 + 1.0).sin() > 0.97 { 1.2 } else { 0.0 };
-                p.add(egui::Shape::convex_polygon(vec![pos2(cx - 9.0, y - 2.0), pos2(cx - 8.5, y - 10.0 - twitch), pos2(cx - 2.5, y - 6.0)], white, Stroke::NONE));
-                p.add(egui::Shape::convex_polygon(vec![pos2(cx + 9.0, y - 2.0), pos2(cx + 2.5, y - 6.0), pos2(cx + 8.5, y - 10.0)], white, Stroke::NONE));
-                p.add(egui::Shape::ellipse_filled(pos2(cx, y + 1.0), vec2(10.0, 7.6), white));
-                f.eye(cx - 4.2, y, 2.6, 3.0, ink, white, true);
-                f.eye(cx + 4.2, y, 2.6, 3.0, ink, white, true);
-                p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.4), vec2(1.1, 0.8), Color32::from_rgb(0xFF, 0x8F, 0xA3)));
-                p.line_segment([pos2(cx - 9.5, y + 3.0), pos2(cx - 5.5, y + 3.6)], Stroke::new(0.6_f32, ink));
-                p.line_segment([pos2(cx + 9.5, y + 3.0), pos2(cx + 5.5, y + 3.6)], Stroke::new(0.6_f32, ink));
-            }
-            3 => {
-                // призрак: парит, подол колышется
-                let y = y + (t * 2.4).sin() * 1.2;
-                let (l, r, top, bottom) = (cx - 8.0, cx + 8.0, y - 9.0, y + 8.0);
-                // тело собрано из простых фигур: купол, прямая часть и волнистый подол из кружков
-                let body = rgba(255, 255, 255, 245);
-                p.circle_filled(pos2(cx, top + 8.0), 8.0, body);
-                p.rect_filled(Rect::from_min_max(pos2(l, top + 8.0), pos2(r, bottom - 2.0)), Rounding::ZERO, body);
-                for i in 0..4 {
-                    let x = l + 2.0 + i as f32 * 4.0;
-                    let dip = (i as f32 * 1.6 + t * 6.0).sin() * 1.1;
-                    p.circle_filled(pos2(x, bottom - 2.0 + dip * 0.5), 2.0, body);
-                }
-                f.eye(cx - 3.4, y - 2.0, 2.4, 3.1, ink, white, true);
-                f.eye(cx + 3.4, y - 2.0, 2.4, 3.1, ink, white, true);
-                if music {
-                    p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.0), vec2(1.6, 1.0 + (t * 9.0).sin().abs() * 1.4), ink));
-                }
-            }
-            4 => {
-                // слайм: мягкая капля, которая слегка колышется
-                let squash = (t * 3.0).sin() * 0.8;
-                let (hw, hh, base) = (10.0 + squash * 0.5, 13.0 - squash, y + 8.0);
-                let mut pts = Vec::new();
-                for i in 0..=16 {
-                    let a = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
-                    pts.push(pos2(cx + a.cos() * hw, base + a.sin() * hh));
-                }
-                p.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(0x7C, 0xE8, 0x9A), Stroke::NONE));
-                p.add(egui::Shape::ellipse_filled(pos2(cx - 3.5, base - hh * 0.72), vec2(2.4, 1.2), rgba(255, 255, 255, 120)));
-                f.eye(cx - 3.8, base - hh * 0.42, 2.5, 2.9, ink, white, true);
-                f.eye(cx + 3.8, base - hh * 0.42, 2.5, 2.9, ink, white, true);
-            }
-            5 => {
-                // лисёнок: рыжая мордочка, большие уши с тёмными кончиками, белые щёки и чёрный нос
-                let fox = Color32::from_rgb(0xFF, 0x9A, 0x4D);
-                let tip = Color32::from_rgb(0x5A, 0x34, 0x2A);
-                let perk = if (t * 1.1 + 2.0).sin() > 0.96 { 1.0 } else { 0.0 };
-                for side in [-1.0f32, 1.0] {
-                    let base_out = pos2(cx + side * 9.5, y - 1.0);
-                    let base_in = pos2(cx + side * 2.5, y - 6.0);
-                    let top = pos2(cx + side * 9.0, y - 12.0 - if side < 0.0 { perk } else { 0.0 });
-                    p.add(egui::Shape::convex_polygon(vec![base_out, top, base_in], fox, Stroke::NONE));
-                    // тёмный кончик уха
-                    let k = 0.38;
-                    let a = pos2(top.x + (base_out.x - top.x) * k, top.y + (base_out.y - top.y) * k);
-                    let b = pos2(top.x + (base_in.x - top.x) * k, top.y + (base_in.y - top.y) * k);
-                    p.add(egui::Shape::convex_polygon(vec![a, top, b], tip, Stroke::NONE));
-                }
-                // голова — широкий овал, книзу сужается в мордочку
-                p.add(egui::Shape::ellipse_filled(pos2(cx, y + 0.5), vec2(10.5, 7.8), fox));
-                p.add(egui::Shape::convex_polygon(vec![pos2(cx - 7.0, y + 2.0), pos2(cx + 7.0, y + 2.0), pos2(cx, y + 8.6)], fox, Stroke::NONE));
-                // белые щёки
-                p.add(egui::Shape::ellipse_filled(pos2(cx - 4.6, y + 4.0), vec2(4.2, 3.0), white));
-                p.add(egui::Shape::ellipse_filled(pos2(cx + 4.6, y + 4.0), vec2(4.2, 3.0), white));
-                p.add(egui::Shape::convex_polygon(vec![pos2(cx - 3.5, y + 4.5), pos2(cx + 3.5, y + 4.5), pos2(cx, y + 8.2)], white, Stroke::NONE));
-                f.eye(cx - 4.0, y - 0.6, 2.3, 2.8, ink, white, true);
-                f.eye(cx + 4.0, y - 0.6, 2.3, 2.8, ink, white, true);
-                p.add(egui::Shape::ellipse_filled(pos2(cx, y + 6.6), vec2(1.5, 1.1), ink));
-            }
-            _ => {
-                // глазки: два больших глаза с бликами в зрачках
-                f.eye(cx - 6.4, y - 0.5, 5.9, 6.5, white, ink, false);
-                f.eye(cx + 6.4, y - 0.5, 5.9, 6.5, white, ink, false);
-            }
-        }
+        draw_pet(p, cx, y, self.cfg.character, t, emo, look, blink, music);
         if emo == Emotion::Cool && self.cfg.character != 1 {
             // тёмные очки
             let (ex, ey) = if self.cfg.character == 0 { (6.4, y - 0.5) } else { (4.0, y - 0.5) };
@@ -5722,20 +5630,22 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             head(ui, "Внешний вид");
             group(ui, &mut |ui| {
-                // Тема: подпись слева, свотчи и компактное название справа
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-                ui.painter().text(pos2(r.left(), r.center().y), Align2::LEFT_CENTER, "Тема", semi(12.5), fg());
+                // Тема: заголовок + бейдж названия сверху, 9 чистых свотчей в ровный ряд снизу
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
                 let cur = THEME.load(Ordering::Relaxed);
                 let mut hovered: Option<usize> = std::env::var("OSTROVOK_THEMEHOVER").ok().filter(|_| test_mode()).and_then(|v| v.parse().ok());
-                let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(11.0), fg()).size().x).fold(0.0, f32::max);
+                ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Тема", semi(12.5), fg());
+                let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(10.5), fg()).size().x).fold(0.0, f32::max);
                 let pill_w = name_w + 18.0;
-                let pill_r = Rect::from_center_size(pos2(r.right() - pill_w * 0.5, r.center().y), vec2(pill_w, 22.0));
-                let step = 24.0;
-                let dots_right = pill_r.left() - 18.0;
-                let dots_left = dots_right - (THEMES.len() as f32 - 1.0) * step;
+                let pill_r = Rect::from_center_size(pos2(r.right() - pill_w * 0.5, r.top() + 14.0), vec2(pill_w, 21.0));
+                let row_y = r.bottom() - 16.0;
+                let count = THEMES.len() as f32;
+                let span_w = (r.width() - 24.0).max(160.0);
+                let step = span_w / (count - 1.0).max(1.0);
+                let start_x = r.left() + 12.0;
                 for (i, t) in THEMES.iter().enumerate() {
-                    let cx = dots_left + i as f32 * step;
-                    let dr = Rect::from_center_size(pos2(cx, r.center().y), vec2(20.0, 24.0));
+                    let cx = start_x + i as f32 * step;
+                    let dr = Rect::from_center_size(pos2(cx, row_y), vec2(22.0, 24.0));
                     let resp = ui.interact(dr, ui.id().with(("th", i)), Sense::click()).on_hover_text(t.name);
                     if resp.hovered() {
                         hovered = Some(i);
@@ -5744,10 +5654,10 @@ impl App {
                     let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), i == cur, 0.14);
                     let col = Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]);
                     let [gr, gg, gb] = glass_shade(t.glass);
-                    ui.painter().circle_filled(dr.center(), 7.5 + 0.8 * hov, Color32::from_rgb(gr, gg, gb));
-                    ui.painter().circle_filled(dr.center(), 5.0 + 0.6 * hov, col);
+                    ui.painter().circle_filled(dr.center(), 8.0 + 0.9 * hov, Color32::from_rgb(gr, gg, gb));
+                    ui.painter().circle_filled(dr.center(), 5.4 + 0.7 * hov, col);
                     if sel > 0.01 {
-                        ui.painter().circle_stroke(dr.center(), 9.2, Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (sel * 230.0) as u8)));
+                        ui.painter().circle_stroke(dr.center(), 10.0, Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), (sel * 235.0) as u8)));
                     }
                     if resp.clicked() {
                         THEME.store(i, Ordering::Relaxed);
@@ -5759,39 +5669,43 @@ impl App {
                 let t = &THEMES[idx];
                 let a = Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]);
                 let p = ui.painter();
-                p.rect_filled(pill_r, Rounding::same(11.0), rgba(255, 255, 255, 10));
-                p.rect_stroke(pill_r, Rounding::same(11.0), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 80)));
-                p.text(pill_r.center(), Align2::CENTER_CENTER, t.name, semi(11.0), mix(fg(), a, 0.65));
+                p.rect_filled(pill_r, Rounding::same(10.5), rgba(255, 255, 255, 10));
+                p.rect_stroke(pill_r, Rounding::same(10.5), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 85)));
+                p.text(pill_r.center(), Align2::CENTER_CENTER, t.name, semi(10.5), mix(fg(), a, 0.65));
 
                 div(ui);
 
-                // Персонаж: единый сегментированный переключатель в одну строку
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-                ui.painter().text(pos2(r.left(), r.top() + 13.0), Align2::LEFT_CENTER, "Персонаж", semi(12.5), fg());
-                let seg_r = Rect::from_min_max(pos2(r.left(), r.bottom() - 31.0), pos2(r.right(), r.bottom() - 6.0));
-                ui.painter().rect_filled(seg_r, Rounding::same(8.0), rgba(0, 0, 0, 58));
-                ui.painter().rect_stroke(seg_r, Rounding::same(8.0), Stroke::new(1.0_f32, rgba(255, 255, 255, 12)));
-                let names = ["Глазки", "Робот", "Кот", "Призрак", "Слайм", "Лисёнок"];
-                let inner_seg = seg_r.shrink(2.0);
-                let raw_ws: Vec<f32> = names.iter().map(|n| ui.painter().layout_no_wrap((*n).to_string(), semi(10.5), fg()).size().x + 8.0).collect();
-                let sum_w: f32 = raw_ws.iter().sum();
-                let mut sx = inner_seg.left();
+                // Питомец: живая сетка 2×4 с настоящими персонажами вместо текста
+                let names = ["Глазки", "Робот", "Кот", "Призрак", "Слайм", "Лисёнок", "Панда", "Совушка"];
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Питомец", semi(12.5), fg());
+                let sel_name = names.get(self.cfg.character as usize).copied().unwrap_or("Глазки");
+                ui.painter().text(pos2(r.right(), r.top() + 14.0), Align2::RIGHT_CENTER, sel_name, semi(11.0), dim());
+                let grid = Rect::from_min_max(pos2(r.left(), r.top() + 26.0), pos2(r.right(), r.bottom() - 6.0));
+                let cols = 4usize;
+                let rows = 2usize;
+                let g_gap = 6.0;
+                let cw = (grid.width() - g_gap * (cols as f32 - 1.0)) / cols as f32;
+                let ch = (grid.height() - g_gap * (rows as f32 - 1.0)) / rows as f32;
+                let pet_t = ui.input(|i| i.time) as f32;
                 for (i, name) in names.into_iter().enumerate() {
-                    let sw = raw_ws[i] / sum_w * inner_seg.width();
-                    let br = Rect::from_min_size(pos2(sx, inner_seg.top()), vec2(sw, inner_seg.height()));
-                    sx += sw;
+                    let row = i / cols;
+                    let col = i % cols;
+                    let br = Rect::from_min_size(pos2(grid.left() + col as f32 * (cw + g_gap), grid.top() + row as f32 * (ch + g_gap)), vec2(cw, ch));
                     let on = self.cfg.character == i as u8;
-                    let resp = ui.interact(br, ui.id().with(("char", i)), Sense::click());
+                    let resp = ui.interact(br, ui.id().with(("char", i)), Sense::click()).on_hover_text(name);
                     let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), on, 0.14);
                     let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+                    let a = accent();
                     let p = ui.painter();
+                    p.rect_filled(br, Rounding::same(9.0), rgba(255, 255, 255, (7.0 + 9.0 * hov + 14.0 * sel) as u8));
                     if sel > 0.01 {
-                        p.rect_filled(br, Rounding::same(6.0), rgba(255, 255, 255, (28.0 * sel) as u8));
-                        p.rect_stroke(br, Rounding::same(6.0), Stroke::new(1.0_f32, rgba(255, 255, 255, (30.0 * sel) as u8)));
+                        p.rect_stroke(br, Rounding::same(9.0), Stroke::new(1.2_f32, rgba(a.r(), a.g(), a.b(), (180.0 * sel) as u8)));
                     } else if hov > 0.01 {
-                        p.rect_filled(br, Rounding::same(6.0), rgba(255, 255, 255, (10.0 * hov) as u8));
+                        p.rect_stroke(br, Rounding::same(9.0), Stroke::new(1.0_f32, rgba(255, 255, 255, (30.0 * hov) as u8)));
                     }
-                    p.text(br.center(), Align2::CENTER_CENTER, name, semi(10.5), mix(dim(), fg(), sel.max(hov * 0.65)));
+                    let emo = if on { Emotion::Happy } else { Emotion::Normal };
+                    draw_pet(p, br.center().x, br.center().y + 1.0, i as u8, pet_t + i as f32 * 0.6, emo, Vec2::ZERO, 0.0, false);
                     if resp.clicked() {
                         self.cfg.character = i as u8;
                         self.cfg.save();
@@ -9875,6 +9789,134 @@ fn jelly_sized(ui: &mut egui::Ui, text: impl Into<String>, size: Option<Vec2>) -
         ui.painter().galley(r.center() - galley.size() / 2.0, galley, fg());
     }
     resp
+}
+
+/// Общая функция отрисовки питомца: используется и в пилюле, и в живом выборе питомца в Настройках.
+#[allow(clippy::too_many_arguments)]
+fn draw_pet(p: &egui::Painter, cx: f32, y: f32, ch: u8, t: f32, emo: Emotion, look: Vec2, blink: f32, music: bool) {
+    let white = Color32::WHITE;
+    let ink = Color32::from_rgb(16, 17, 22);
+    let f = Face { p, emo, look, blink, mid: cx };
+    match ch {
+        1 => {
+            // робот: антенна с огоньком, тёмный экран со светящимися глазами, рот-эквалайзер
+            p.line_segment([pos2(cx, y - 7.0), pos2(cx, y - 10.0)], Stroke::new(1.2_f32, white));
+            let on = (t * if music { 12.0 } else { 3.0 }).sin() > 0.0 && emo != Emotion::Sleepy;
+            p.circle_filled(pos2(cx, y - 10.5), 1.6, if on { accent() } else { white });
+            p.rect_filled(Rect::from_min_size(pos2(cx - 10.0, y - 7.0), vec2(20.0, 15.0)), Rounding::same(4.5), white);
+            p.rect_filled(Rect::from_min_size(pos2(cx - 8.0, y - 5.0), vec2(16.0, 8.0)), Rounding::same(2.5), ink);
+            let eh = if emo == Emotion::Happy { 1.2 } else if emo == Emotion::Sleepy { 0.9 } else { 3.6 * (1.0 - blink) }.max(0.8);
+            let (ox, oy) = (look.x * 1.3, look.y * 0.8);
+            for x0 in [cx - 5.6, cx + 2.4] {
+                p.rect_filled(Rect::from_min_size(pos2(x0 + ox, y - 1.0 - eh / 2.0 + oy), vec2(3.2, eh)), Rounding::same(1.0), accent());
+            }
+            for i in 0..4 {
+                let mh = if music { 0.8 + (t * 9.0 + i as f32 * 1.3).sin().abs() * 2.2 } else { 0.9 };
+                p.rect_filled(Rect::from_min_size(pos2(cx - 4.4 + i as f32 * 2.4, y + 6.4 - mh), vec2(1.5, mh)), Rounding::ZERO, ink);
+            }
+        }
+        2 => {
+            // кот: уши иногда подёргиваются, розовый нос, усы
+            let twitch = if (t * 1.3 + 1.0).sin() > 0.97 { 1.2 } else { 0.0 };
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx - 9.0, y - 2.0), pos2(cx - 8.5, y - 10.0 - twitch), pos2(cx - 2.5, y - 6.0)], white, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx + 9.0, y - 2.0), pos2(cx + 2.5, y - 6.0), pos2(cx + 8.5, y - 10.0)], white, Stroke::NONE));
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 1.0), vec2(10.0, 7.6), white));
+            f.eye(cx - 4.2, y, 2.6, 3.0, ink, white, true);
+            f.eye(cx + 4.2, y, 2.6, 3.0, ink, white, true);
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.4), vec2(1.1, 0.8), Color32::from_rgb(0xFF, 0x8F, 0xA3)));
+            p.line_segment([pos2(cx - 9.5, y + 3.0), pos2(cx - 5.5, y + 3.6)], Stroke::new(0.6_f32, ink));
+            p.line_segment([pos2(cx + 9.5, y + 3.0), pos2(cx + 5.5, y + 3.6)], Stroke::new(0.6_f32, ink));
+        }
+        3 => {
+            // призрак: парит, подол колышется
+            let y = y + (t * 2.4).sin() * 1.2;
+            let (l, r, top, bottom) = (cx - 8.0, cx + 8.0, y - 9.0, y + 8.0);
+            let body = rgba(255, 255, 255, 245);
+            p.circle_filled(pos2(cx, top + 8.0), 8.0, body);
+            p.rect_filled(Rect::from_min_max(pos2(l, top + 8.0), pos2(r, bottom - 2.0)), Rounding::ZERO, body);
+            for i in 0..4 {
+                let x = l + 2.0 + i as f32 * 4.0;
+                let dip = (i as f32 * 1.6 + t * 6.0).sin() * 1.1;
+                p.circle_filled(pos2(x, bottom - 2.0 + dip * 0.5), 2.0, body);
+            }
+            f.eye(cx - 3.4, y - 2.0, 2.4, 3.1, ink, white, true);
+            f.eye(cx + 3.4, y - 2.0, 2.4, 3.1, ink, white, true);
+            if music {
+                p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.0), vec2(1.6, 1.0 + (t * 9.0).sin().abs() * 1.4), ink));
+            }
+        }
+        4 => {
+            // слайм: мягкая капля, которая слегка колышется
+            let squash = (t * 3.0).sin() * 0.8;
+            let (hw, hh, base) = (10.0 + squash * 0.5, 13.0 - squash, y + 8.0);
+            let mut pts = Vec::new();
+            for i in 0..=16 {
+                let a = std::f32::consts::PI * (1.0 + i as f32 / 16.0);
+                pts.push(pos2(cx + a.cos() * hw, base + a.sin() * hh));
+            }
+            p.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(0x7C, 0xE8, 0x9A), Stroke::NONE));
+            p.add(egui::Shape::ellipse_filled(pos2(cx - 3.5, base - hh * 0.72), vec2(2.4, 1.2), rgba(255, 255, 255, 120)));
+            f.eye(cx - 3.8, base - hh * 0.42, 2.5, 2.9, ink, white, true);
+            f.eye(cx + 3.8, base - hh * 0.42, 2.5, 2.9, ink, white, true);
+        }
+        5 => {
+            // лисёнок: рыжая мордочка, большие уши с тёмными кончиками, белые щёки и чёрный нос
+            let fox = Color32::from_rgb(0xFF, 0x9A, 0x4D);
+            let tip = Color32::from_rgb(0x5A, 0x34, 0x2A);
+            let perk = if (t * 1.1 + 2.0).sin() > 0.96 { 1.0 } else { 0.0 };
+            for side in [-1.0f32, 1.0] {
+                let base_out = pos2(cx + side * 9.5, y - 1.0);
+                let base_in = pos2(cx + side * 2.5, y - 6.0);
+                let top = pos2(cx + side * 9.0, y - 12.0 - if side < 0.0 { perk } else { 0.0 });
+                p.add(egui::Shape::convex_polygon(vec![base_out, top, base_in], fox, Stroke::NONE));
+                let k = 0.38;
+                let a = pos2(top.x + (base_out.x - top.x) * k, top.y + (base_out.y - top.y) * k);
+                let b = pos2(top.x + (base_in.x - top.x) * k, top.y + (base_in.y - top.y) * k);
+                p.add(egui::Shape::convex_polygon(vec![a, top, b], tip, Stroke::NONE));
+            }
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 0.5), vec2(10.5, 7.8), fox));
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx - 7.0, y + 2.0), pos2(cx + 7.0, y + 2.0), pos2(cx, y + 8.6)], fox, Stroke::NONE));
+            p.add(egui::Shape::ellipse_filled(pos2(cx - 4.6, y + 4.0), vec2(4.2, 3.0), white));
+            p.add(egui::Shape::ellipse_filled(pos2(cx + 4.6, y + 4.0), vec2(4.2, 3.0), white));
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx - 3.5, y + 4.5), pos2(cx + 3.5, y + 4.5), pos2(cx, y + 8.2)], white, Stroke::NONE));
+            f.eye(cx - 4.0, y - 0.6, 2.3, 2.8, ink, white, true);
+            f.eye(cx + 4.0, y - 0.6, 2.3, 2.8, ink, white, true);
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 6.6), vec2(1.5, 1.1), ink));
+        }
+        6 => {
+            // панда: белая мордочка, круглые тёмные ушки и пятна вокруг глаз
+            let fur = Color32::from_rgb(38, 40, 48);
+            p.circle_filled(pos2(cx - 7.2, y - 6.8), 3.6, fur);
+            p.circle_filled(pos2(cx + 7.2, y - 6.8), 3.6, fur);
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 0.6), vec2(10.2, 8.2), white));
+            p.add(egui::Shape::ellipse_filled(pos2(cx - 4.4, y - 0.4), vec2(3.6, 2.9), fur));
+            p.add(egui::Shape::ellipse_filled(pos2(cx + 4.4, y - 0.4), vec2(3.6, 2.9), fur));
+            f.eye(cx - 4.2, y - 0.5, 1.7, 2.0, white, ink, false);
+            f.eye(cx + 4.2, y - 0.5, 1.7, 2.0, white, ink, false);
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.8), vec2(1.7, 1.2), ink));
+        }
+        7 => {
+            // совушка: уютный коричневый шарик, ушки-перья, светлая грудка и золотой клюв
+            let body = Color32::from_rgb(0x8D, 0x73, 0x62);
+            let belly = Color32::from_rgb(0xEE, 0xE2, 0xD2);
+            let beak = Color32::from_rgb(0xFF, 0xB8, 0x4D);
+            let y = y + (t * 2.2).sin() * 0.7;
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx - 9.0, y - 4.0), pos2(cx - 8.2, y - 10.5), pos2(cx - 3.0, y - 7.2)], body, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx + 9.0, y - 4.0), pos2(cx + 3.0, y - 7.2), pos2(cx + 8.2, y - 10.5)], body, Stroke::NONE));
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 0.5), vec2(9.4, 8.8), body));
+            p.add(egui::Shape::ellipse_filled(pos2(cx, y + 3.8), vec2(5.6, 4.6), belly));
+            p.circle_filled(pos2(cx - 3.8, y - 1.2), 3.6, belly);
+            p.circle_filled(pos2(cx + 3.8, y - 1.2), 3.6, belly);
+            f.eye(cx - 3.8, y - 1.2, 2.0, 2.3, ink, white, true);
+            f.eye(cx + 3.8, y - 1.2, 2.0, 2.3, ink, white, true);
+            p.add(egui::Shape::convex_polygon(vec![pos2(cx - 1.9, y + 1.0), pos2(cx + 1.9, y + 1.0), pos2(cx, y + 3.8)], beak, Stroke::NONE));
+        }
+        _ => {
+            // глазки: два больших глаза с бликами в зрачках
+            f.eye(cx - 6.4, y - 0.5, 5.9, 6.5, white, ink, false);
+            f.eye(cx + 6.4, y - 0.5, 5.9, 6.5, white, ink, false);
+        }
+    }
 }
 
 /// Глаз персонажа: белок, зрачок с двумя бликами, моргание и варианты для эмоций.
