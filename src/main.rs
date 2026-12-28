@@ -2159,9 +2159,9 @@ impl App {
                 if key != self.lyrics_key {
                     self.lyrics_key = key.clone();
                     self.lyrics.clear();
-                    let (tx, artist, title) = (self.tx.clone(), m.artist.clone(), m.title.clone());
+                    let (tx, artist, title, dur) = (self.tx.clone(), m.artist.clone(), m.title.clone(), m.dur);
                     std::thread::spawn(move || {
-                        if let Some(lines) = media::fetch_lyrics(&artist, &title) {
+                        if let Some(lines) = media::fetch_lyrics(&artist, &title, dur) {
                             let _ = tx.send(Msg::Lyrics(key, lines));
                         }
                     });
@@ -7299,7 +7299,7 @@ impl eframe::App for App {
                         blobs,
                         radius: radii,
                         count: count as i32,
-                        merge: 14.0,
+                        merge: 0.0,
                         time: anim_t(time),
                         ripple: if self.mode == Mode::Panel { 0.0 } else { self.ripple },
                         light: [light_at.x, light_at.y],
@@ -8512,8 +8512,13 @@ fn current_lyric_line(lyrics: &[(f64, String)], at: f64) -> Option<(String, f32,
         return None;
     }
     let next_start = lyrics.get(idx + 1).map_or(start + 6.0, |n| n.0);
-    // Слишком длинный проигрыш между строками ограничиваем, чтобы подсветка не ползла минуту
-    let dur = (next_start - start).clamp(0.8, 12.0);
+    // Слишком длинный проигрыш между строками ограничиваем естественным темпом пения,
+    // чтобы подсветка слов не растягивалась на паузу между куплетами.
+    let gap = (next_start - start).clamp(0.6, 12.0);
+    let chars = text.chars().filter(|c| c.is_alphanumeric()).count() as f64;
+    let words = text.split_whitespace().count().max(1) as f64;
+    let natural_dur = (words * 0.32 + chars * 0.055 + 0.4).clamp(1.2, 10.0);
+    let dur = gap.min(natural_dur);
     let progress = ((at - start) / dur).clamp(0.0, 1.0) as f32;
     let fresh = ((at - start) / 0.28).clamp(0.0, 1.0) as f32;
     Some((text.to_string(), progress, fresh))
@@ -8655,13 +8660,13 @@ mod karaoke_tests {
             (34.0, "Финал".into()),
         ];
         assert!(current_lyric_line(&lrc, 1.0).is_none());
-        let (t, p, f) = current_lyric_line(&lrc, 4.0).unwrap();
+        let (t, p, f) = current_lyric_line(&lrc, 2.85).unwrap();
         assert_eq!(t, "Первая строка");
-        assert!((p - 0.5).abs() < 0.01);
+        assert!(p > 0.35 && p < 0.7, "unexpected progress: {p}");
         assert_eq!(f, 1.0);
-        // Длинный проигрыш между 6.0 и 30.0 ограничен 12 с -> на 12.0 уже 0.5
+        // Длинный проигрыш между 6.0 и 30.0 не растягивает короткую строку — к 12.0 она уже допета
         let (_, p2, _) = current_lyric_line(&lrc, 12.0).unwrap();
-        assert!((p2 - 0.5).abs() < 0.01);
+        assert_eq!(p2, 1.0);
         // Пустая строка-пауза не показывается
         assert!(current_lyric_line(&lrc, 31.0).is_none());
     }

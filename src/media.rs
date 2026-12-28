@@ -221,7 +221,7 @@ fn poll(s: &Session) -> windows::core::Result<Info> {
         }
         if end > start {
             dur = (end - start) as f64 / 1e7;
-            pos = (p100 as f64 / 1e7).clamp(0.0, dur);
+            pos = ((p100 - start) as f64 / 1e7).clamp(0.0, dur);
         }
     }
     Ok(Info { title, artist, playing, pos, dur, at: Instant::now() })
@@ -272,30 +272,281 @@ fn thumbnail(s: &Session, key: &str) -> Result<(Thumb, String, String), String> 
     Ok(((img.width() as usize, img.height() as usize, img.into_raw()), title, artist))
 }
 
-/// Текст песни с отметками времени с lrclib.net (бесплатно, без ключа).
-/// Наружу уходят только исполнитель и название трека.
-pub fn fetch_lyrics(artist: &str, title: &str) -> Option<Vec<(f64, String)>> {
-    let url = format!(
-        "https://lrclib.net/api/get?artist_name={}&track_name={}",
-        crate::weather::encode(artist),
-        crate::weather::encode(title)
-    );
-    let v: serde_json::Value = ureq::get(&url).timeout(Duration::from_secs(8)).set("user-agent", "desktop-widget").call().ok()?.into_json().ok()?;
-    let synced = v["syncedLyrics"].as_str()?;
-    let mut out = Vec::new();
+const LYRICS_UA: &str = "Ostrovok/0.4 (https://github.com/qutlawsoasis-debug/Ostrovok)";
+
+fn parse_lrc_stamp(stamp: &str) -> Option<f64> {
+    let s = stamp.trim();
+    let (mm, ss) = s.split_once(':')?;
+    let mm = mm.trim().parse::<f64>().ok()?;
+    let ss = ss.trim().replace(',', ".").parse::<f64>().ok()?;
+    if !mm.is_finite() || !ss.is_finite() || mm < 0.0 || ss < 0.0 {
+        return None;
+    }
+    Some(mm * 60.0 + ss)
+}
+
+/// Убирает встроенные пословные метки формата `<00:12.34>` (enhanced LRC).
+fn strip_inline_stamps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('>') {
+            let inside = &after[..close];
+            if parse_lrc_stamp(inside).is_some() {
+                rest = &after[close + 1..];
+                continue;
+            }
+        }
+        out.push('<');
+        rest = after;
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// Разбирает LRC: учитывает `[offset:мс]`, несколько меток на одной строке
+/// (`[00:12.00][01:02.00] текст`) и убирает `<мм:сс.сс>` из текста.
+pub fn parse_lrc(synced: &str) -> Vec<(f64, String)> {
+    let mut offset_ms = 0.0f64;
+    let mut out: Vec<(f64, String)> = Vec::new();
     for line in synced.lines() {
-        // формат строки: [мм:сс.сс] текст
-        let Some(rest) = line.strip_prefix('[') else { continue };
-        let Some((stamp, text)) = rest.split_once(']') else { continue };
-        let Some((mm, ss)) = stamp.split_once(':') else { continue };
-        if let (Ok(mm), Ok(ss)) = (mm.parse::<f64>(), ss.parse::<f64>()) {
-            let text = text.trim();
-            if !text.is_empty() {
-                out.push((mm * 60.0 + ss, text.to_string()));
+        let mut rest = line.trim();
+        let mut stamps: Vec<f64> = Vec::new();
+        while let Some(after_open) = rest.strip_prefix('[') {
+            let Some((tag, tail)) = after_open.split_once(']') else { break };
+            if let Some(t) = parse_lrc_stamp(tag) {
+                stamps.push(t);
+                rest = tail.trim_start();
+                continue;
+            }
+            if let Some((k, v)) = tag.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("offset") {
+                    if let Ok(ms) = v.trim().parse::<f64>() {
+                        offset_ms = ms;
+                    }
+                    rest = "";
+                    break;
+                }
+            }
+            break;
+        }
+        if stamps.is_empty() {
+            continue;
+        }
+        let text = strip_inline_stamps(rest);
+        if text.is_empty() {
+            continue;
+        }
+        for t in stamps {
+            out.push((t, text.clone()));
+        }
+    }
+    let shift = offset_ms / 1000.0;
+    if shift.abs() > 0.001 {
+        for item in &mut out {
+            item.0 = (item.0 - shift).max(0.0);
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+/// Убирает из названия клиповые и сервисные пометки в скобках (`(Official Video)`, `[Lyrics]` и т. п.).
+fn strip_title_noise(raw: &str) -> String {
+    const NOISE: [&str; 16] = [
+        "official video",
+        "official music video",
+        "official audio",
+        "official lyric video",
+        "lyric video",
+        "lyrics",
+        "audio",
+        "music video",
+        "visualizer",
+        "клип",
+        "премьера клипа",
+        "премьера",
+        "текст песни",
+        "текст",
+        "hd",
+        "4k",
+    ];
+    let mut s = raw.trim().to_string();
+    loop {
+        let before = s.clone();
+        for (open, close) in [('(', ')'), ('[', ']')] {
+            if let Some(start) = s.rfind(open) {
+                if s[start..].ends_with(close) {
+                    let inner = s[start + open.len_utf8()..s.len() - close.len_utf8()].trim().to_lowercase();
+                    if NOISE.iter().any(|n| inner == *n) {
+                        s = s[..start].trim_end().to_string();
+                    }
+                }
+            }
+        }
+        if s == before {
+            break;
+        }
+    }
+    s
+}
+
+/// Если заголовок записан как `Исполнитель - Трек`, разделяет его на пару.
+fn split_artist_title(title: &str) -> Option<(String, String)> {
+    for sep in [" - ", " — ", " – ", " | "] {
+        if let Some((a, b)) = title.split_once(sep) {
+            let a = a.trim();
+            let b = b.trim();
+            if !a.is_empty() && !b.is_empty() {
+                return Some((a.to_string(), b.to_string()));
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    None
+}
+
+/// Собирает пары `(артист, трек)` для поиска: сначала точная, потом из заголовка вида `Artist - Track`.
+fn lyrics_candidates(artist: &str, title: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push_uniq = |a: &str, t: &str| {
+        let (a, t) = (a.trim(), t.trim());
+        if t.is_empty() {
+            return;
+        }
+        if !out.iter().any(|(ea, et)| ea.eq_ignore_ascii_case(a) && et.eq_ignore_ascii_case(t)) {
+            out.push((a.to_string(), t.to_string()));
+        }
+    };
+    let t_clean = strip_title_noise(title);
+    push_uniq(artist, title);
+    if t_clean != title {
+        push_uniq(artist, &t_clean);
+    }
+    if let Some((left, right)) = split_artist_title(&t_clean) {
+        push_uniq(&left, &right);
+        push_uniq(&right, &left);
+    }
+    out
+}
+
+fn pick_best_synced(items: &[serde_json::Value], dur: f64, want_artist: &str, want_title: &str) -> Option<(f64, String)> {
+    let wa = want_artist.trim().to_lowercase();
+    let wt = want_title.trim().to_lowercase();
+    let mut best: Option<(f64, String)> = None;
+    for v in items {
+        let Some(synced) = v["syncedLyrics"].as_str() else { continue };
+        if synced.trim().is_empty() {
+            continue;
+        }
+        let v_dur = v["duration"].as_f64().unwrap_or(0.0);
+        let diff = if dur > 1.0 && v_dur > 1.0 { (v_dur - dur).abs() } else { 0.0 };
+        let va = v["artistName"].as_str().unwrap_or("").trim().to_lowercase();
+        let vt = v["trackName"].as_str().unwrap_or("").trim().to_lowercase();
+        let match_bonus = (if !wa.is_empty() && (va == wa || va.contains(&wa) || wa.contains(&va)) { 0.6 } else { 0.0 })
+            + (if !wt.is_empty() && (vt == wt || vt.contains(&wt) || wt.contains(&vt)) { 0.6 } else { 0.0 });
+        let score = diff - match_bonus;
+        match &best {
+            Some((best_score, _)) if score >= *best_score => {}
+            _ => best = Some((score, synced.to_string())),
+        }
+    }
+    best
+}
+
+fn lrclib_get_json(url: &str) -> Option<serde_json::Value> {
+    ureq::get(url)
+        .timeout(Duration::from_secs(6))
+        .set("user-agent", LYRICS_UA)
+        .call()
+        .ok()?
+        .into_json()
+        .ok()
+}
+
+/// Текст песни с отметками времени с lrclib.net (бесплатно, без ключа).
+/// Учитывает длительность трека (чтобы не подтягивать другую версию с чужим таймингом),
+/// а для роликов с каналами вида `artist = uploader`, `title = Artist - Track`
+/// ищет и по разобранной паре, и свободным поиском.
+pub fn fetch_lyrics(artist: &str, title: &str, dur: f64) -> Option<Vec<(f64, String)>> {
+    let candidates = lyrics_candidates(artist, title);
+    let dur_param = if dur > 1.0 { format!("&duration={}", dur.round() as u64) } else { String::new() };
+    let mut fallback: Option<(f64, String)> = None;
+
+    // 1. Точный запрос с длительностью. Если разница <= 3.0 с — сразу берём.
+    for (a, t) in &candidates {
+        if a.is_empty() {
+            continue;
+        }
+        let url = format!(
+            "https://lrclib.net/api/get?artist_name={}&track_name={}{}",
+            crate::weather::encode(a),
+            crate::weather::encode(t),
+            dur_param
+        );
+        if let Some(v) = lrclib_get_json(&url) {
+            if let Some(synced) = v["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()) {
+                let v_dur = v["duration"].as_f64().unwrap_or(0.0);
+                let diff = if dur > 1.0 && v_dur > 1.0 { (v_dur - dur).abs() } else { 0.0 };
+                if diff <= 3.0 {
+                    let parsed = parse_lrc(synced);
+                    if !parsed.is_empty() {
+                        return Some(parsed);
+                    }
+                }
+                match &fallback {
+                    Some((best_diff, _)) if diff >= *best_diff => {}
+                    _ => fallback = Some((diff, synced.to_string())),
+                }
+            }
+        }
+    }
+
+    // 2. Поиск по artist/track — выбираем синхронный текст с ближайшей длительностью.
+    for (a, t) in &candidates {
+        if a.is_empty() {
+            continue;
+        }
+        let url = format!(
+            "https://lrclib.net/api/search?artist_name={}&track_name={}",
+            crate::weather::encode(a),
+            crate::weather::encode(t)
+        );
+        if let Some(serde_json::Value::Array(items)) = lrclib_get_json(&url) {
+            if let Some((score, synced)) = pick_best_synced(&items, dur, a, t) {
+                match &fallback {
+                    Some((best_diff, _)) if score >= *best_diff => {}
+                    _ => fallback = Some((score, synced)),
+                }
+                if score <= 2.5 {
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. Свободный поиск по очищенному названию (ловит YouTube/SoundCloud, где artist — имя канала).
+    if fallback.as_ref().is_none_or(|(s, _)| *s > 4.0) {
+        let q = strip_title_noise(title);
+        if !q.is_empty() {
+            let url = format!("https://lrclib.net/api/search?q={}", crate::weather::encode(&q));
+            if let Some(serde_json::Value::Array(items)) = lrclib_get_json(&url) {
+                let (want_a, want_t) = split_artist_title(&q).unwrap_or_else(|| (artist.to_string(), q.clone()));
+                if let Some((score, synced)) = pick_best_synced(&items, dur, &want_a, &want_t) {
+                    match &fallback {
+                        Some((best_diff, _)) if score >= *best_diff => {}
+                        _ => fallback = Some((score, synced)),
+                    }
+                }
+            }
+        }
+    }
+
+    fallback.and_then(|(_, synced)| {
+        let parsed = parse_lrc(&synced);
+        (!parsed.is_empty()).then_some(parsed)
+    })
 }
 
 /// Чистит название из вкладки браузера: счётчик уведомлений «(18) », хвост « - YouTube» и т. п.
@@ -418,6 +669,37 @@ mod tests {
         assert_eq!(mgr_backoff(2), 4);
         assert_eq!(mgr_backoff(16), 30);
         assert_eq!(mgr_backoff(30), 30);
+    }
+
+    #[test]
+    fn lrc_parses_offset_multi_and_inline() {
+        let raw = "[offset:500]\n[00:10.00][01:00.00] Chorus\n[00:02,50] <00:02.50>First <00:03.10>line\n[ar:Artist]\n";
+        let out = parse_lrc(raw);
+        assert_eq!(out.len(), 3);
+        assert!((out[0].0 - 2.0).abs() < 1e-3);
+        assert_eq!(out[0].1, "First line");
+        assert!((out[1].0 - 9.5).abs() < 1e-3);
+        assert_eq!(out[1].1, "Chorus");
+        assert!((out[2].0 - 59.5).abs() < 1e-3);
+        assert_eq!(out[2].1, "Chorus");
+    }
+
+    #[test]
+    fn candidates_handle_uploader_channel() {
+        let c = lyrics_candidates("everlov3d", "CUPSIZE - воздух (Official Audio)");
+        assert!(c.iter().any(|(a, t)| a == "CUPSIZE" && t == "воздух"));
+        assert!(c.iter().any(|(a, t)| a == "everlov3d" && t == "CUPSIZE - воздух"));
+    }
+
+    #[test]
+    fn picks_closest_duration_synced() {
+        let items = vec![
+            serde_json::json!({"artistName": "CUPSIZE", "trackName": "воздух", "duration": 180.0, "syncedLyrics": "[00:01.00] long"}),
+            serde_json::json!({"artistName": "CUPSIZE", "trackName": "воздух", "duration": 123.0, "syncedLyrics": "[00:01.00] exact"}),
+            serde_json::json!({"artistName": "CUPSIZE", "trackName": "воздух", "duration": 123.0, "syncedLyrics": ""}),
+        ];
+        let (_, lrc) = pick_best_synced(&items, 123.0, "CUPSIZE", "воздух").unwrap();
+        assert!(lrc.contains("exact"));
     }
 }
 

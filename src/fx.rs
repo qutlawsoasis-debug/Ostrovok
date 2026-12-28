@@ -182,7 +182,7 @@ float map(vec2 p) {
         float di = (i == 0 && u_ear > 0.5)
             ? sdNotch(p - u_blob[i].xy, u_blob[i].zw, u_rad[i], u_ear)
             : sdSquircle(p - u_blob[i].xy, u_blob[i].zw, u_rad[i]);
-        d = (i == 0) ? di : smin(d, di, u_k);
+        d = (i == 0) ? di : (u_k > 0.01 ? smin(d, di, u_k) : min(d, di));
     }
     // рябь по кромке
     d += u_rip * 0.5 * sin(p.x * 0.11 + p.y * 0.07 - u_time * 7.5);
@@ -405,7 +405,7 @@ float map(vec2 p) {
         float di = (i == 0 && u_ear > 0.5)
             ? sdNotch(p - u_blob[i].xy, u_blob[i].zw, u_rad[i], u_ear)
             : sdSquircle(p - u_blob[i].xy, u_blob[i].zw, u_rad[i]);
-        d = (i == 0) ? di : smin(d, di, u_k);
+        d = (i == 0) ? di : (u_k > 0.01 ? smin(d, di, u_k) : min(d, di));
     }
     d += u_rip * 0.5 * sin(p.x * 0.11 + p.y * 0.07 - u_time * 7.5);
     return d;
