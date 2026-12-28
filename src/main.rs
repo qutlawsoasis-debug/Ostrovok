@@ -2607,7 +2607,7 @@ impl App {
                 Seg::Track(t) => ctx.fonts(|f| f.layout_no_wrap(t.clone(), semi(13.0), fg()).size().x).clamp(96.0, 170.0),
                 Seg::Lyric { text, .. } => {
                     has_lyric = true;
-                    ctx.fonts(|f| f.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x).clamp(112.0, 296.0) + 4.0
+                    ctx.fonts(|f| f.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x).clamp(112.0, 296.0) + 20.0
                 }
                 Seg::Text(t, _) => ctx.fonts(|f| f.layout_no_wrap(t.clone(), semi(13.5), fg()).size().x),
                 Seg::Badge(n, _) => badge_w(ctx, *n),
@@ -2793,8 +2793,8 @@ impl App {
                 }
                 Seg::Lyric { text, progress, fresh } => {
                     let full_w = p.layout_no_wrap(text.clone(), semi(13.0), fg()).size().x;
-                    let w = full_w.clamp(112.0, 296.0) + 12.0;
-                    let area = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())).shrink2(vec2(3.0, 0.0)).intersect(rect);
+                    let w = full_w.clamp(112.0, 296.0) + 20.0;
+                    let area = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height())).shrink2(vec2(1.0, 0.0)).intersect(rect);
                     let ease = 1.0 - (1.0 - *fresh).powi(3);
                     let y_off = (1.0 - ease) * 7.0;
                     draw_karaoke_text(&p, area, text, semi(13.0), *progress, ease, y_off, Align2::LEFT_CENTER);
@@ -3960,7 +3960,8 @@ impl App {
             let drv_warn = diag.gpu_driver_age_days.is_some_and(|a| a >= game::GPU_DRIVER_OLD_DAYS);
             let drv_val = match diag.gpu_driver_age_days {
                 Some(d) if d >= 30 => format!("{} мес.", d / 30),
-                Some(_) => "свежий".into(),
+                Some(d) if d > 0 => format!("{d} дн."),
+                Some(_) => "новый".into(),
                 None => "—".into(),
             };
             let drv_tip = match (&diag.gpu_name, &diag.gpu_driver_ver, &diag.gpu_driver_date) {
@@ -3973,12 +3974,13 @@ impl App {
 
             let pwr_warn = diag.power_saver || diag.on_battery;
             let pwr_val = diag.power_label.clone().unwrap_or_else(|| "—".into());
+            let pwr_name = diag.power_full.as_deref().unwrap_or(&pwr_val);
             let pwr_tip = if diag.power_saver {
-                "Экономия энергии ограничивает частоты CPU".into()
+                format!("{pwr_name}\nЭкономия энергии ограничивает частоты CPU")
             } else if diag.on_battery {
-                "Работа от батареи — лимиты CPU/GPU снижены".into()
+                format!("{pwr_name}\nРабота от батареи — лимиты CPU/GPU снижены")
             } else {
-                format!("Схема питания: {pwr_val}")
+                format!("Схема питания: {pwr_name}")
             };
             draw_stat(2, "ПИТАНИЕ", pwr_val, pwr_warn, pwr_tip);
 
@@ -8660,7 +8662,7 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
         return;
     }
     let prog = progress.clamp(0.0, 1.0);
-    let space_w = p.layout_no_wrap(" ".to_string(), font.clone(), fg()).size().x.max(3.5) + 1.5;
+    let space_w = p.layout_no_wrap(" ".to_string(), font.clone(), fg()).size().x.max(3.5) + 2.5;
 
     let mut xs = Vec::with_capacity(spans.len());
     let mut ws = Vec::with_capacity(spans.len());
@@ -8673,6 +8675,10 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
     }
     let full_w = (cur - space_w).max(0.0);
 
+    // Запас по краям внутри clip: при увеличении первого/последнего слова оно не срезается границей.
+    let pad_x = 4.0;
+    let inner_w = (area.width() - pad_x * 2.0).max(1.0);
+
     // Определяем активное слово и его центр для плавной автопрокрутки длинных строк
     let active_idx = spans
         .iter()
@@ -8682,15 +8688,15 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
     let a_span = (a_word_e - a_word_s).max(0.001);
     let a_u = ((prog - a_word_s) / a_span).clamp(0.0, 1.0);
     let focus_x = xs[active_idx] + ws[active_idx] * (0.35 + 0.30 * a_u);
-    let over = (full_w - area.width()).max(0.0);
+    let over = (full_w - inner_w).max(0.0);
     let shift = if over > 0.0 {
-        (focus_x - area.width() * 0.44).clamp(0.0, over)
+        (focus_x - inner_w * 0.44).clamp(0.0, over)
     } else {
         0.0
     };
 
     let clip = p.with_clip_rect(area);
-    let base_x = area.left() - shift;
+    let base_x = area.left() + pad_x - shift;
     let base_cy = area.center().y + y_off;
     let fc = fg();
     let ac = accent();
@@ -8737,8 +8743,9 @@ fn draw_karaoke_text(p: &egui::Painter, area: Rect, text: &str, font: FontId, pr
         };
         let g = p.layout_no_wrap(word.to_string(), w_font, col);
         let dx = (ww - g.size().x) * 0.5;
+        let draw_x = if i == 0 && shift <= 0.01 { (wx + dx).max(area.left() + 0.5) } else { wx + dx };
         let lift = -1.2 * active_k;
-        clip.galley(pos2(wx + dx, base_cy - g.size().y * 0.5 + lift), g, col);
+        clip.galley(pos2(draw_x, base_cy - g.size().y * 0.5 + lift), g, col);
     }
 }
 

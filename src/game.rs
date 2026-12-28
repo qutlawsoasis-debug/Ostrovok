@@ -161,6 +161,7 @@ pub struct SysDiag {
     pub power_saver: bool,
     pub on_battery: bool,
     pub power_label: Option<String>,
+    pub power_full: Option<String>,
     pub game_mode_off: bool,
     pub audio_hz: u32,
     pub audio_bt_hfp: bool,
@@ -1376,6 +1377,7 @@ pub fn fill_demo(s: &mut State) {
         power_saver: false,
         on_battery: false,
         power_label: Some("Сбалансир.".into()),
+        power_full: Some("Сбалансированная".into()),
         game_mode_off: false,
         audio_hz: 48_000,
         audio_bt_hfp: false,
@@ -1586,7 +1588,7 @@ fn xbox_bg_record() -> bool {
 /// Читает реальный видеоадаптер (предпочитает дискретную NVIDIA/AMD) и дату/версию драйвера из реестра.
 fn collect_gpu() -> (Option<String>, Option<String>, Option<String>, Option<i64>, Option<GpuVendor>) {
     use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
-    let Ok(class) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002e10318}") else {
+    let Ok(class) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}") else {
         return (None, None, None, None, None);
     };
     let today = chrono::Local::now().date_naive();
@@ -1671,30 +1673,68 @@ fn collect_ram(game_exe: &str) -> (u8, f32, f32, Option<(String, f32)>) {
     (pct, used_gb as f32, total_gb as f32, top_ram)
 }
 
-/// Активная схема питания и работа от батареи (через реестр и GetSystemPowerStatus).
-fn collect_power() -> (bool, bool, Option<String>) {
+/// Очищает ресурсную строку Windows (`@...dll,-id,Имя`) и знаки `™`/`®`.
+pub fn clean_power_name(raw: &str) -> String {
+    let s = if raw.trim_start().starts_with('@') {
+        raw.rsplit_once(',').map(|(_, tail)| tail).unwrap_or(raw)
+    } else {
+        raw
+    };
+    s.replace(['™', '®'], "").trim().to_string()
+}
+
+/// Короткая подпись схемы питания для компактной карточки.
+pub fn power_short_label(friendly: &str) -> String {
+    let clean = clean_power_name(friendly);
+    let low = clean.to_lowercase();
+    let is_ryzen = low.contains("ryzen");
+    if low.contains("power saver") || low.contains("экономия") || low.contains("энергосбере") {
+        "Экономия".into()
+    } else if low.contains("ultimate") || low.contains("максимальн") {
+        "Ультра".into()
+    } else if low.contains("high performance") || low.contains("высок") {
+        if is_ryzen { "Ryzen Макс.".into() } else { "Макс.".into() }
+    } else if low.contains("balanced") || low.contains("сбалансир") {
+        if is_ryzen { "Ryzen Сбал.".into() } else { "Сбалансир.".into() }
+    } else if clean.is_empty() {
+        "—".into()
+    } else {
+        crate::media::ellipsize_chars(&clean, 14)
+    }
+}
+
+/// Активная схема питания и работа от батареи (реестр FriendlyName + GetSystemPowerStatus).
+fn collect_power() -> (bool, bool, Option<String>, Option<String>) {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
     let mut sps = SYSTEM_POWER_STATUS::default();
     let on_battery = unsafe { GetSystemPowerStatus(&mut sps).is_ok() } && sps.ACLineStatus == 0;
-    let guid = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey(r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes")
-        .ok()
-        .and_then(|k| k.get_value::<String, _>("ActivePowerScheme").ok())
-        .map(|s| s.trim().trim_matches(['{', '}']).to_lowercase());
-    let (saver, scheme_label) = match guid.as_deref() {
-        Some("a1841308-3541-4fab-bc81-f71556f20b4a") => (true, Some("Экономия")),
-        Some("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c") | Some("e9a42b02-d5df-448d-aa00-03f14749eb61") => (false, Some("Макс.")),
-        Some("381b4222-f694-41f0-9685-ff5bb260df2e") => (false, Some("Сбалансир.")),
-        Some(_) => (false, Some("Своя")),
-        None => (false, None),
+    let schemes = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes").ok();
+    let guid_raw = schemes.as_ref().and_then(|k| k.get_value::<String, _>("ActivePowerScheme").ok());
+    let guid = guid_raw.as_deref().map(|s| s.trim().trim_matches(['{', '}']).to_lowercase());
+    let friendly = match (schemes.as_ref(), guid_raw.as_deref()) {
+        (Some(k), Some(g)) => k.open_subkey(g.trim()).ok().and_then(|sub| sub.get_value::<String, _>("FriendlyName").ok()).map(|s| clean_power_name(&s)).filter(|s| !s.is_empty()),
+        _ => None,
     };
-    let label = if on_battery {
-        Some("Батарея".to_string())
-    } else {
-        scheme_label.map(str::to_string)
+    let (saver_by_guid, guid_label, guid_full) = match guid.as_deref() {
+        Some("a1841308-3541-4fab-bc81-f71556f20b4a") => (true, Some("Экономия"), Some("Экономия энергии")),
+        Some("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c") => (false, Some("Макс."), Some("Высокая производительность")),
+        Some("e9a42b02-d5df-448d-aa00-03f14749eb61") => (false, Some("Ультра"), Some("Максимальная производительность")),
+        Some("381b4222-f694-41f0-9685-ff5bb260df2e") => (false, Some("Сбалансир."), Some("Сбалансированная")),
+        _ => (false, None, None),
     };
-    (saver, on_battery, label)
+    let saver = saver_by_guid
+        || friendly.as_deref().is_some_and(|f| {
+            let low = f.to_lowercase();
+            low.contains("power saver") || low.contains("экономия") || low.contains("энергосбере")
+        });
+    let full = friendly.clone().or_else(|| guid_full.map(str::to_string));
+    let short = friendly
+        .as_deref()
+        .map(power_short_label)
+        .or_else(|| guid_label.map(str::to_string));
+    let label = if on_battery { Some("Батарея".to_string()) } else { short };
+    (saver, on_battery, label, full)
 }
 
 /// Явно ли выключен «Игровой режим Windows» (только чтение HKCU).
@@ -1717,7 +1757,7 @@ fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>) -> SysDiag 
     let (gpu_name, gpu_driver_ver, gpu_driver_date, gpu_driver_age_days, gpu_vendor) = collect_gpu();
     let (cur_hz, max_hz, mon_w, mon_h) = collect_display_hz();
     let (ram_pct, ram_used_gb, ram_total_gb, top_ram_proc) = collect_ram(game_exe);
-    let (power_saver, on_battery, power_label) = collect_power();
+    let (power_saver, on_battery, power_label, power_full) = collect_power();
     let game_mode_off = collect_game_mode_off();
     let (audio_dev_name, audio_hz) = match crate::sys::default_audio_info() {
         Some((name, hz)) => (Some(name), hz),
@@ -1743,6 +1783,7 @@ fn collect_diag(game_exe: &str, top_cpu_proc: Option<(String, f32)>) -> SysDiag 
         power_saver,
         on_battery,
         power_label,
+        power_full,
         game_mode_off,
         audio_hz,
         audio_bt_hfp,
@@ -2961,6 +3002,14 @@ mod tests {
         assert!(is_bt_hfp("Headset (WH-1000XM5 Hands-Free AG Audio)"));
         assert!(!is_bt_hfp("Headphones (WH-1000XM5 Stereo)"));
         assert!(is_system_proc("System Idle Process") && is_system_proc("ostrovok") && !is_system_proc("Chrome"));
+        assert_eq!(clean_power_name("AMD Ryzen™ High Performance"), "AMD Ryzen High Performance");
+        assert_eq!(clean_power_name("@%SystemRoot%\\system32\\powrprof.dll,-103,High performance"), "High performance");
+        assert_eq!(power_short_label("AMD Ryzen™ High Performance"), "Ryzen Макс.");
+        assert_eq!(power_short_label("AMD Ryzen™ Balanced"), "Ryzen Сбал.");
+        assert_eq!(power_short_label("Power saver"), "Экономия");
+        assert_eq!(power_short_label("Ultimate Performance"), "Ультра");
+        let (gpu, ver, dt, _age, _v) = collect_gpu();
+        assert!(gpu.is_some() && ver.is_some() && dt.is_some(), "должна читаться реальная видеокарта из реестра");
 
         // Чистая система — 0 советов.
         let clean = SysDiag {
