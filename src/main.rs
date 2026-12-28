@@ -7218,7 +7218,7 @@ impl eframe::App for App {
         self.warp = Warp {
             reach: if flat { 0.0 } else { self.reach.v },
             cursor: self.reach_cursor - origin.to_vec2(),
-            ripple: if flat || self.mode == Mode::Panel { 0.0 } else { self.ripple },
+            ripple: if flat || self.mode != Mode::Pill { 0.0 } else { self.ripple },
             phase: self.ripple_phase,
             drip: if dripping && !flat { 1.6 } else { 0.0 },
             drip_phase: self.drip_phase,
@@ -7301,7 +7301,7 @@ impl eframe::App for App {
                         count: count as i32,
                         merge: 0.0,
                         time: anim_t(time),
-                        ripple: if self.mode == Mode::Panel { 0.0 } else { self.ripple },
+                        ripple: if self.mode != Mode::Pill { 0.0 } else { self.ripple },
                         light: [light_at.x, light_at.y],
                         cap: self.lens_draw.map_or([0.0; 4], |c| [c.left(), c.top(), c.right(), c.bottom()]),
                         has_tex: self.lens_draw.is_some(),
@@ -7344,9 +7344,10 @@ impl eframe::App for App {
                     let tex_id = self.lens_tex.as_ref().map(|t| t.id());
                     let _ = (light, body_dim);
                     let wet = self.precipitation();
-                    if wet > 0 && !slim {
-                        let strength = if self.mode == Mode::Pill { 1.0 } else { 0.74 };
-                        rain_pass = Some((fx.clone(), params, strength, wet));
+                    // Живая погода рисуется только в сложенной пилюле — в поиске и открытых вкладках
+                    // капли, полосы и иней не должны перекрывать текст и кнопки.
+                    if wet > 0 && !slim && self.mode == Mode::Pill {
+                        rain_pass = Some((fx.clone(), params, 1.0, wet));
                     }
                     ui.painter().add(egui::PaintCallback {
                         rect: ui.max_rect(),
