@@ -5594,20 +5594,52 @@ impl App {
     fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut check_update = false;
         let head = |ui: &mut egui::Ui, text: &str| {
-            ui.add_space(1.0);
-            ui.label(RichText::new(text).font(semi(11.0)).color(rgba(244, 246, 250, 128)));
-            ui.add_space(4.0);
+            ui.add_space(2.0);
+            ui.label(RichText::new(text.to_uppercase()).font(semi(10.0)).color(rgba(244, 246, 250, 118)));
+            ui.add_space(5.0);
         };
         let group = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
             egui::Frame::none()
-                .fill(rgba(255, 255, 255, 7))
-                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, 16)))
-                .rounding(Rounding::same(13.0))
-                .inner_margin(egui::Margin::symmetric(13.0, 2.0))
+                .fill(rgba(255, 255, 255, 8))
+                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, 18)))
+                .rounding(Rounding::same(14.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 4.0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     add(ui);
+                });
+        };
+        let accordion = |ui: &mut egui::Ui, id_key: &str, title: &str, subtitle: &str, default_open: bool, add: &mut dyn FnMut(&mut egui::Ui)| {
+            let id = ui.id().with(("acc", id_key));
+            let mut open = ui.ctx().data_mut(|d| *d.get_temp_mut_or(id, default_open));
+            egui::Frame::none()
+                .fill(rgba(255, 255, 255, if open { 9 } else { 7 }))
+                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, if open { 22 } else { 15 })))
+                .rounding(Rounding::same(14.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 2.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let (hr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+                    let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
+                    let p = ui.painter();
+                    let title_col = mix(fg(), Color32::WHITE, 0.25 * hov);
+                    p.text(pos2(hr.left(), hr.top() + if subtitle.is_empty() { 21.0 } else { 15.0 }), Align2::LEFT_CENTER, title, semi(12.5), title_col);
+                    if !subtitle.is_empty() {
+                        p.text(pos2(hr.left(), hr.top() + 29.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(10.5), dim());
+                    }
+                    let chev = if open { "▾" } else { "▸" };
+                    p.text(pos2(hr.right() - 2.0, hr.center().y), Align2::RIGHT_CENTER, chev, semi(12.5), mix(dim(), fg(), 0.55 + 0.45 * hov));
+                    if resp.clicked() {
+                        open = !open;
+                        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+                    }
+                    if open {
+                        let (dr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                        ui.painter().line_segment([pos2(dr.left(), dr.center().y), pos2(dr.right(), dr.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 13)));
+                        add(ui);
+                    }
                 });
         };
         let div = |ui: &mut egui::Ui| {
@@ -5628,6 +5660,15 @@ impl App {
             p.rect_filled(r, Rounding::same(8.0), fill);
             p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
             p.text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), text_c);
+            resp
+        };
+        let primary_btn = |ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32| -> egui::Response {
+            let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
+            let a = accent();
+            let ink = if lum(a) > 0.62 { Color32::from_rgb(18, 19, 24) } else { Color32::WHITE };
+            ui.painter().rect_filled(r, Rounding::same(8.0), mix(a, Color32::WHITE, 0.12 * hov));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), ink);
             resp
         };
         let in_season = {
@@ -5741,9 +5782,10 @@ impl App {
                     self.clear_saved = self.cfg.clear;
                     self.cfg.save();
                 }
+            });
 
-                div(ui);
-
+            ui.add_space(12.0);
+            accordion(ui, "fine-style", "Тонкая настройка", "скругление, обводка, цвета", false, &mut |ui| {
                 // Скругление углов панели
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
                 let cur_rad = self.panel_radius().round() as u8;
@@ -5867,39 +5909,13 @@ impl App {
                     CUSTOM_BG.store(pack_rgb(Some(bg_rgb)), Ordering::Relaxed);
                     self.cfg.save();
                 }
-
-                div(ui);
-
-                // Город для погоды
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
-                ui.painter().text(pos2(r.left(), r.top() + 13.0), Align2::LEFT_CENTER, "Город для погоды", semi(12.5), fg());
-                let field_r = Rect::from_min_max(pos2(r.left(), r.bottom() - 31.0), pos2(r.right() - 86.0, r.bottom() - 5.0));
-                let btn_r = Rect::from_min_max(pos2(r.right() - 80.0, r.bottom() - 31.0), pos2(r.right(), r.bottom() - 5.0));
-                let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_r));
-                let ed = edit_ui.add_sized(
-                    field_r.size(),
-                    egui::TextEdit::singleline(&mut self.city_edit)
-                        .font(FontId::proportional(12.0))
-                        .margin(egui::Margin::symmetric(9.0, 5.0))
-                        .hint_text(RichText::new("Например, Казань").color(dim())),
-                );
-                let enter = ed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let mut btn_ui = ui.new_child(egui::UiBuilder::new().max_rect(btn_r));
-                if action_btn(&mut btn_ui, ui.id().with("city-save"), "Сохранить", btn_r.width(), btn_r.height(), true, false)
-                    .on_hover_text("Название города отправляется на open-meteo.com. Пустое поле отключает погоду.")
-                    .clicked()
-                    || enter
-                {
-                    self.save_city(ctx);
-                }
             });
 
             if in_season {
-                ui.add_space(10.0);
-                head(ui, "Зима");
-                group(ui, &mut |ui| {
+                ui.add_space(12.0);
+                accordion(ui, "winter", "Зима", "снег, сугробы и гирлянда", false, &mut |ui| {
                     let mut ny = !self.cfg.ny_off;
-                    if switch_row(ui, &mut ny, "Новогоднее настроение", "снег, сугробы на окнах и гирлянда") {
+                    if switch_row(ui, &mut ny, "Новогоднее настроение", "включить сезонные эффекты") {
                         self.cfg.ny_off = !ny;
                         self.cfg.save();
                     }
@@ -5937,9 +5953,8 @@ impl App {
                 });
             }
 
-            ui.add_space(10.0);
-            head(ui, "Виджеты рабочего стола");
-            group(ui, &mut |ui| {
+            ui.add_space(12.0);
+            accordion(ui, "widgets", "Виджеты рабочего стола", "часы, мини-плеер, система", false, &mut |ui| {
                 if switch_row(ui, &mut self.cfg.w_clock, "Часы и дата", "крупная типографика") {
                     self.cfg.save();
                 }
@@ -5956,6 +5971,29 @@ impl App {
                     if switch_row(ui, &mut self.cfg.w_on_top, "Поверх окон", "иначе на рабочем столе") {
                         self.cfg.save();
                     }
+                }
+            });
+
+            // Город для погоды перенесён в «Данные и погода» (IA)
+            ui.add_space(12.0);
+            head(ui, "Погода");
+            group(ui, &mut |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+                ui.painter().text(pos2(r.left(), r.top() + 13.0), Align2::LEFT_CENTER, "Город для прогноза", semi(12.5), fg());
+                let field_r = Rect::from_min_max(pos2(r.left(), r.bottom() - 31.0), pos2(r.right() - 88.0, r.bottom() - 5.0));
+                let btn_r = Rect::from_min_max(pos2(r.right() - 82.0, r.bottom() - 31.0), pos2(r.right(), r.bottom() - 5.0));
+                let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(field_r));
+                let ed = edit_ui.add_sized(
+                    field_r.size(),
+                    egui::TextEdit::singleline(&mut self.city_edit)
+                        .font(FontId::proportional(12.0))
+                        .margin(egui::Margin::symmetric(9.0, 5.0))
+                        .hint_text(RichText::new("Например, Казань").color(dim())),
+                );
+                let enter = ed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let mut btn_ui = ui.new_child(egui::UiBuilder::new().max_rect(btn_r));
+                if primary_btn(&mut btn_ui, ui.id().with("city-save"), "Сохранить", btn_r.width(), btn_r.height()).clicked() || enter {
+                    self.save_city(ctx);
                 }
             });
 
@@ -6105,6 +6143,15 @@ impl App {
         // ── ЕДИНЫЙ ПОДВАЛ НА ВСЮ ШИРИНУ
         let body_bottom = left_y.max(right_y);
         ui.allocate_space(vec2(total_w, (body_bottom - col_top.y).max(0.0) + 12.0));
+        // Если пользователь раскрыл аккордеон, плавно растим/сжимаем общую высоту панели настроек
+        let want_total = (body_bottom - col_top.y).max(0.0) + 114.0;
+        let base_h = 626.0 + if self.cfg.lyrics { 36.0 } else { 0.0 } + if !self.is_installed { 58.0 } else { 0.0 };
+        let need_grow = (want_total - base_h).max(0.0);
+        let cur_grow = self.page_grow.get(&(Tab::Settings as u8)).copied().unwrap_or(0.0);
+        if (need_grow - cur_grow).abs() > 1.5 {
+            self.page_grow.insert(Tab::Settings as u8, need_grow);
+            ctx.request_repaint();
+        }
         let (sep, _) = ui.allocate_exact_size(vec2(total_w, 1.0), Sense::hover());
         ui.painter().line_segment([pos2(sep.left(), sep.center().y), pos2(sep.right(), sep.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
         ui.add_space(10.0);
@@ -7336,8 +7383,8 @@ impl eframe::App for App {
                             let t = self.clearness() as f32 / 100.0;
                             match (self.lens_draw.is_some(), self.mode == Mode::Pill) {
                                 (true, true) => 0.48 - 0.34 * t,
-                                // открытая панель: сохраняем читаемость на размытом фоне, но пропускаем живой цвет обоев
-                                (true, false) => (0.74 - 0.30 * t).clamp(0.40, 0.72),
+                                // открытая панель: плотное матовое стекло, чтобы текст с фона не мешал читать
+                                (true, false) => (0.92 - 0.18 * t).clamp(0.72, 0.92),
                                 // без снимка фона на светлых обоях пилюля серела — держим плотный тёмный корпус
                                 (false, true) => if theme().flat { 0.94 } else { 0.96 - 0.14 * t },
                                 // без снимка фона размытия нет, поэтому плотный обсидиановый корпус без чужого текста
@@ -7940,13 +7987,12 @@ impl App {
             Tab::System => if self.stats.battery.is_some() { 424.0 } else { 402.0 },
             Tab::Game => self.game_height() + 10.0,
             Tab::Settings => {
-                // Точная высота по содержимому левой колонки + подвал (без огромной пустоты снизу)
-                let extra_ny = if !self.cfg.ny_off && !self.cfg.ny_no_snow { 38.0 } else { 0.0 };
-                let extra_ny_all = if !self.cfg.ny_off { 126.0 } else { 0.0 };
-                let extra_w = if self.cfg.w_clock || self.cfg.w_music || self.cfg.w_sys { 40.0 } else { 0.0 };
-                let extra_inst = if !self.is_installed { 60.0 } else { 0.0 };
-                let left_est: f32 = 738.0 + extra_ny + extra_ny_all + extra_w + extra_inst;
-                left_est.max(620.0)
+                // Высота под сбалансированные колонки + сворачиваемые аккордеоны (динамически подстраивается)
+                let ctx = egui::Context::default();
+                let _ = ctx;
+                let base_h = 626.0 + if self.cfg.lyrics { 36.0 } else { 0.0 };
+                let extra_inst = if !self.is_installed { 58.0 } else { 0.0 };
+                base_h + extra_inst
             }
         }
     }
