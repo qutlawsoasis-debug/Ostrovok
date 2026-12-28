@@ -69,15 +69,15 @@ const DARK_FG: [u8; 3] = [244, 246, 250];
 const DARK_DIM: [u8; 3] = [148, 154, 166];
 
 const THEMES: [Theme; 9] = [
-    Theme { name: "Графит", accent: [232, 236, 244], glass: [14, 15, 18], fg: DARK_FG, dim: DARK_DIM, flat: false },
-    Theme { name: "Индиго", accent: [152, 168, 255], glass: [12, 13, 19], fg: DARK_FG, dim: [146, 152, 168], flat: false },
-    Theme { name: "Нефрит", accent: [118, 210, 176], glass: [11, 16, 15], fg: DARK_FG, dim: [144, 158, 154], flat: false },
-    Theme { name: "Янтарь", accent: [232, 172, 108], glass: [17, 16, 15], fg: [246, 242, 236], dim: [160, 154, 146], flat: false },
-    Theme { name: "OLED", accent: [238, 240, 246], glass: [5, 5, 7], fg: [248, 249, 252], dim: [138, 142, 152], flat: true },
-    Theme { name: "Сакура", accent: [244, 152, 188], glass: [19, 12, 16], fg: [248, 244, 246], dim: [164, 148, 156], flat: false },
-    Theme { name: "Океан", accent: [96, 200, 240], glass: [10, 15, 22], fg: DARK_FG, dim: [142, 158, 172], flat: false },
-    Theme { name: "Сирень", accent: [192, 154, 255], glass: [15, 12, 22], fg: DARK_FG, dim: [154, 146, 170], flat: false },
-    Theme { name: "Мята", accent: [110, 232, 198], glass: [10, 17, 16], fg: DARK_FG, dim: [140, 162, 158], flat: false },
+    Theme { name: "Графит", accent: [214, 218, 226], glass: [14, 15, 18], fg: DARK_FG, dim: DARK_DIM, flat: false },
+    Theme { name: "OLED", accent: [240, 242, 246], glass: [4, 4, 6], fg: [248, 249, 252], dim: [138, 142, 152], flat: true },
+    Theme { name: "Сланец", accent: [138, 162, 198], glass: [12, 14, 20], fg: DARK_FG, dim: [144, 152, 166], flat: false },
+    Theme { name: "Шалфей", accent: [132, 178, 152], glass: [11, 15, 14], fg: DARK_FG, dim: [144, 156, 152], flat: false },
+    Theme { name: "Песок", accent: [202, 168, 128], glass: [17, 15, 13], fg: [246, 242, 236], dim: [158, 152, 144], flat: false },
+    Theme { name: "Бордо", accent: [198, 128, 142], glass: [17, 12, 14], fg: [246, 242, 244], dim: [160, 148, 152], flat: false },
+    Theme { name: "Кобальт", accent: [112, 148, 216], glass: [10, 13, 22], fg: DARK_FG, dim: [142, 150, 168], flat: false },
+    Theme { name: "Дым", accent: [176, 174, 172], glass: [16, 16, 16], fg: [242, 242, 240], dim: [146, 144, 142], flat: false },
+    Theme { name: "Гранит", accent: [150, 156, 168], glass: [10, 11, 14], fg: DARK_FG, dim: [140, 144, 154], flat: false },
 ];
 
 /// Номер выбранной темы. Цвета читают отовсюду, поэтому он общий.
@@ -3306,7 +3306,7 @@ impl App {
         // ── единый ряд полезных ПК-действий: ровные плашки на всю ширину, без висячих кружков
         const ACTIONS: [(&str, &str, &str); 6] = [
             ("region", "\u{E7A8}", "Снимок"),
-            ("ocr", "\u{E8C8}", "Скан"),
+            ("ocr", "\u{E8C8}", "Скрин-текст"),
             ("mixer", "\u{E9E9}", "Микшер"),
             ("game", "\u{E7FC}", "Пинг"),
             ("clip", "\u{E77F}", "Буфер"),
@@ -5631,14 +5631,11 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             head(ui, "Внешний вид");
             group(ui, &mut |ui| {
-                // Тема: заголовок + бейдж названия сверху, 9 чистых свотчей в ровный ряд снизу
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+                // Тема: заголовок и спокойная подпись справа (без лишней капсулы), 9 чистых свотчей снизу
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
                 let cur = THEME.load(Ordering::Relaxed);
                 let mut hovered: Option<usize> = std::env::var("OSTROVOK_THEMEHOVER").ok().filter(|_| test_mode()).and_then(|v| v.parse().ok());
                 ui.painter().text(pos2(r.left(), r.top() + 14.0), Align2::LEFT_CENTER, "Тема", semi(12.5), fg());
-                let name_w = THEMES.iter().map(|t| ui.painter().layout_no_wrap(t.name.to_string(), semi(10.5), fg()).size().x).fold(0.0, f32::max);
-                let pill_w = name_w + 18.0;
-                let pill_r = Rect::from_center_size(pos2(r.right() - pill_w * 0.5, r.top() + 14.0), vec2(pill_w, 21.0));
                 let row_y = r.bottom() - 16.0;
                 let count = THEMES.len() as f32;
                 let span_w = (r.width() - 24.0).max(160.0);
@@ -5668,11 +5665,7 @@ impl App {
                 }
                 let idx = theme_preview_idx(hovered, cur);
                 let t = &THEMES[idx];
-                let a = Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]);
-                let p = ui.painter();
-                p.rect_filled(pill_r, Rounding::same(10.5), rgba(255, 255, 255, 10));
-                p.rect_stroke(pill_r, Rounding::same(10.5), Stroke::new(1.0_f32, rgba(a.r(), a.g(), a.b(), 85)));
-                p.text(pill_r.center(), Align2::CENTER_CENTER, t.name, semi(10.5), mix(fg(), a, 0.65));
+                ui.painter().text(pos2(r.right(), r.top() + 14.0), Align2::RIGHT_CENTER, t.name, semi(11.0), dim());
 
                 div(ui);
 
