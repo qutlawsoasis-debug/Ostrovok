@@ -2921,19 +2921,19 @@ impl App {
             x += 8.0;
             for (t, name) in pages {
                 let id = ui.id().with(("page", *name));
-                let width = ui.painter().layout_no_wrap(name.to_string(), semi(12.5), fg()).size().x + 14.0;
+                let width = ui.painter().layout_no_wrap(name.to_string(), semi(12.5), fg()).size().x + 16.0;
                 let r = Rect::from_min_size(pos2(x, row.top() + 3.0), vec2(width, 24.0));
                 let resp = ui.interact(r, id, Sense::click());
                 let sel = ui.ctx().animate_bool_with_time(id.with("sel"), self.tab == *t, 0.14);
                 let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
                 if sel > 0.01 {
-                    ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.bottom() - 1.0), vec2(width - 12.0, 1.5)), Rounding::same(1.0), Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), (sel * 220.0) as u8));
+                    ui.painter().rect_filled(Rect::from_center_size(pos2(r.center().x, r.bottom() - 1.0), vec2(width - 14.0, 1.5)), Rounding::same(1.0), Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), (sel * 220.0) as u8));
                 }
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, *name, semi(12.0), mix(dim(), fg(), sel.max(hov * 0.65)));
                 if resp.clicked() {
                     go = Some(*t);
                 }
-                x += width + 2.0;
+                x += width + 4.0;
             }
         } else if current == 4 {
             x += 4.0;
@@ -3325,10 +3325,10 @@ impl App {
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
             glass_chip(&p, r, R_ROW, if is_on { 1.15 } else { 0.62 + 0.55 * hov });
             let tc = if is_on { accent() } else { mix(dim(), fg(), 0.55 + 0.45 * hov) };
-            let tw = p.layout_no_wrap((*label).to_string(), semi(12.0), tc).size().x;
-            let start_x = r.center().x - (tw + 19.0) * 0.5;
-            p.text(pos2(start_x + 7.0, r.center().y), Align2::CENTER_CENTER, *glyph, FontId::proportional(13.0), tc);
-            p.text(pos2(start_x + 20.0, r.center().y), Align2::LEFT_CENTER, *label, semi(12.0), if is_on { fg() } else { tc });
+            let tw = p.layout_no_wrap((*label).to_string(), semi(11.5), tc).size().x;
+            let start_x = r.center().x - (tw + 16.0) * 0.5;
+            p.text(pos2(start_x + 6.0, r.center().y), Align2::CENTER_CENTER, *glyph, FontId::proportional(12.5), tc);
+            p.text(pos2(start_x + 17.0, r.center().y), Align2::LEFT_CENTER, *label, semi(11.5), if is_on { fg() } else { tc });
             if resp.clicked() {
                 act = id;
             }
@@ -3353,6 +3353,7 @@ impl App {
             let pin_paths: Vec<String> = self.cfg.apps.iter().map(|a| a.path.clone()).collect();
             let pin_icons: Vec<_> = pin_paths.iter().map(|p| self.request_icon(&pin_ctx, p)).collect();
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 for (i, app) in self.cfg.apps.iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
                     let resp = resp.on_hover_text(format!("{} · правый щелчок — убрать", app.name));
@@ -3560,13 +3561,17 @@ impl App {
     fn pult_height(&self) -> f32 {
         let s = lock(&self.pult);
         let sliders = if s.brightness.is_some() { 2.0 } else { 1.0 };
+        let slider_h = sliders * 36.0 + (sliders - 1.0) * 8.0;
         let devs = s.devices.len().clamp(1, 4) as f32;
-        let bat = if s.battery.is_some() { 52.0 } else { 0.0 };
-        104.0 + 92.0 + sliders * 40.0 + bat + 26.0 + devs * 34.0
+        let bat = if s.battery.is_some() { 56.0 } else { 0.0 };
+        let dev_card = 28.0 + devs * 33.0 + 8.0;
+        // 70 chrome + 24 (saved в panel_height)
+        94.0 + 86.0 + 10.0 + slider_h + bat + 10.0 + dev_card
     }
 
     /// Система → Пульт: быстрые переключатели и устройства, как центр управления в телефоне.
     fn ui_pult(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         if self.ctl_at.elapsed() > Duration::from_millis(600) || self.vol.is_none() {
             self.ctl_at = Instant::now();
             self.vol = sys::volume();
@@ -3589,7 +3594,7 @@ impl App {
             ("awake", "\u{E7E8}", "Не засыпать", if self.awake { "включено" } else { "выключено" }, self.awake, Color32::from_rgb(0x7B, 0xE0, 0x9A)),
         ];
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 86.0), Sense::hover());
-        let gap = 8.0;
+        let gap = 10.0;
         let w = (row.width() - gap * 3.0) / 4.0;
         let mut act = "";
         for (i, (id, glyph, title, state, on, tone)) in tiles.iter().enumerate() {
@@ -3599,17 +3604,18 @@ impl App {
             let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
             let lit = ui.ctx().animate_bool_with_time(resp.id.with("on"), *on, 0.18);
             let r = r.shrink(3.0 * down);
-            glass_chip(&p, r, R_CARD, 0.45 + 0.4 * hov);
+            glass_chip(&p, r, R_CARD, 0.50 + 0.35 * hov);
             if lit > 0.0 {
-                p.rect_filled(r.shrink(1.0), Rounding::same(17.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (lit * 215.0) as u8));
+                p.rect_filled(r.shrink(1.0), Rounding::same(15.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (lit * 215.0) as u8));
             }
             let ink = mix(fg(), ink_dark, lit);
             let c = pos2(r.left() + 24.0, r.top() + 26.0);
             p.circle_filled(c, 15.0, rgba(255, 255, 255, (26.0 + 30.0 * (1.0 - lit)) as u8));
             p.text(c, Align2::CENTER_CENTER, *glyph, FontId::proportional(15.0), ink);
-            let clip = p.with_clip_rect(r);
-            clip.text(pos2(r.left() + 12.0, r.bottom() - 30.0), Align2::LEFT_CENTER, *title, semi(12.5), ink);
-            clip.text(pos2(r.left() + 12.0, r.bottom() - 14.0), Align2::LEFT_CENTER, *state, FontId::proportional(10.5), mix(dim(), Color32::from_rgb(40, 34, 60), lit));
+            let clip = p.with_clip_rect(r.shrink2(vec2(6.0, 2.0)));
+            let tw = (r.width() - 24.0).max(40.0);
+            clip.text(pos2(r.left() + 12.0, r.bottom() - 30.0), Align2::LEFT_CENTER, fit_text(&p, title, semi(12.5), tw), semi(12.5), ink);
+            clip.text(pos2(r.left() + 12.0, r.bottom() - 14.0), Align2::LEFT_CENTER, fit_text(&p, state, FontId::proportional(10.5), tw), FontId::proportional(10.5), mix(dim(), Color32::from_rgb(40, 34, 60), lit));
             if resp.clicked() {
                 act = id;
             }
@@ -3634,16 +3640,16 @@ impl App {
         }
 
         // ── ползунки-капсулы: громкость и яркость (если монитор отвечает по DDC/CI)
-        ui.add_space(6.0);
+        ui.add_space(10.0);
         let slider = |ui: &mut egui::Ui, key: &str, glyph: &str, name: &str, val: f32, tone: Color32| -> Option<f32> {
-            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click_and_drag());
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click_and_drag());
             let hov = ui.ctx().animate_bool_with_time(resp.id.with(key), resp.hovered() || resp.dragged(), 0.12);
-            glass_chip(&p, r, R_CARD, 0.45 + 0.35 * hov);
+            glass_chip(&p, r, R_CARD, 0.48 + 0.35 * hov);
             let shown = ui.ctx().animate_value_with_time(resp.id.with((key, "v")), val, 0.15);
-            let fill = Rect::from_min_max(r.min, pos2(r.left() + (r.width() * shown).max(34.0), r.bottom())).shrink(1.0);
-            p.rect_filled(fill, Rounding::same(16.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 200));
-            p.text(pos2(r.left() + 17.0, r.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), ink_dark);
-            p.text(pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, name, semi(12.5), fg());
+            let fill = Rect::from_min_max(r.min, pos2(r.left() + (r.width() * shown).max(36.0), r.bottom())).shrink(1.0);
+            p.rect_filled(fill, Rounding::same(15.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 200));
+            p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), ink_dark);
+            p.text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, name, semi(12.5), fg());
             p.text(pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", val * 100.0), semi(12.5), fg());
             if resp.dragged() || resp.clicked() {
                 resp.interact_pointer_pos().map(|pos| ((pos.x - r.left()) / r.width()).clamp(0.0, 1.0))
@@ -3660,7 +3666,7 @@ impl App {
             self.ctl_at = Instant::now();
         }
         if let Some(b) = bright {
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             if let Some(v) = slider(ui, "bri", "\u{E706}", "Яркость", b as f32 / 100.0, sun) {
                 let v = (v * 100.0).round() as u8;
                 let mut s = lock(&self.pult);
@@ -3671,9 +3677,9 @@ impl App {
 
         // ── батарея ноутбука
         if let Some(b) = &battery {
-            ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-            glass_chip(&p, r, R_CARD, 0.45);
+            ui.add_space(10.0);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+            glass_chip(&p, r, R_CARD, 0.48);
             let rgb = battery_rgb(b.pct, b.charging);
             let tone = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
             p.text(pos2(r.left() + 22.0, r.center().y), Align2::CENTER_CENTER, pult::battery_glyph(b.pct, b.charging), FontId::proportional(20.0), tone);
@@ -3684,36 +3690,42 @@ impl App {
             p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * b.pct as f32 / 100.0, 6.0)), Rounding::same(3.0), tone);
         }
 
-        // ── Bluetooth-устройства с зарядом
-        ui.add_space(8.0);
-        let (h, hresp) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
+        // ── Bluetooth-устройства с зарядом внутри единой карточки
+        ui.add_space(10.0);
+        let row_count = devices.len().clamp(1, 4) as f32;
+        let card_h = 28.0 + row_count * 33.0 + 8.0;
+        let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), card_h), Sense::hover());
+        glass_chip(&p, card, R_CARD, 0.48);
+        ui_card_head(&p, card.left() + 14.0, card.top() + 15.0, "Устройства Bluetooth");
+        let link_r = Rect::from_min_max(pos2(card.right() - 148.0, card.top() + 6.0), pos2(card.right() - 10.0, card.top() + 24.0));
+        let hresp = ui.interact(link_r, ui.id().with("pult-bt-link"), Sense::click());
         let hov = ui.ctx().animate_bool_with_time(hresp.id.with("hov"), hresp.hovered(), 0.10);
-        p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "\u{E702}  Устройства", semi(12.5), dim());
-        p.text(pos2(h.right() - 4.0, h.center().y), Align2::RIGHT_CENTER, "настройки Bluetooth \u{E76C}", FontId::proportional(11.0), mix(dim(), accent(), hov));
+        p.text(pos2(link_r.right() - 4.0, link_r.center().y), Align2::RIGHT_CENTER, "Открыть настройки \u{E76C}", FontId::proportional(10.5), mix(dim(), accent(), hov));
         if hresp.clicked() {
             sys::open("ms-settings:bluetooth");
         }
-        ui.add_space(4.0);
+        let mut y = card.top() + 28.0;
         if devices.is_empty() {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-            p.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, "Подключённых Bluetooth-устройств нет", FontId::proportional(12.0), dim());
+            p.text(pos2(card.left() + 14.0, y + 16.0), Align2::LEFT_CENTER, "Подключённых Bluetooth-устройств нет", FontId::proportional(12.0), dim());
         }
-        for d in devices.iter().take(4) {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-            glass_chip(&p, r, R_ROW, 0.35);
-            p.text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, pult::device_glyph(&d.name), FontId::proportional(14.0), accent());
-            let name_w = (r.width() - 38.0 - if d.battery.is_some() { 102.0 } else { 14.0 }).max(40.0);
+        for (idx, d) in devices.iter().take(4).enumerate() {
+            if idx > 0 {
+                p.line_segment([pos2(card.left() + 14.0, y), pos2(card.right() - 14.0, y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
+            }
+            let r = Rect::from_min_size(pos2(card.left() + 4.0, y + 1.0), vec2(card.width() - 8.0, 32.0));
+            p.text(pos2(r.left() + 20.0, r.center().y), Align2::CENTER_CENTER, pult::device_glyph(&d.name), FontId::proportional(14.0), accent());
+            let name_w = (r.width() - 42.0 - if d.battery.is_some() { 108.0 } else { 14.0 }).max(40.0);
             let name = fit_text(&p, &d.name, FontId::proportional(12.5), name_w);
-            p.text(pos2(r.left() + 38.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(12.5), fg());
+            p.text(pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, name, FontId::proportional(12.5), fg());
             if let Some(pct) = d.battery {
                 let rgb = battery_rgb(pct, false);
                 let tone = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                 p.text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, format!("{pct}%"), semi(12.0), tone);
-                let bar = Rect::from_min_size(pos2(r.right() - 90.0, r.center().y - 2.5), vec2(44.0, 5.0));
+                let bar = Rect::from_min_size(pos2(r.right() - 94.0, r.center().y - 2.5), vec2(44.0, 5.0));
                 p.rect_filled(bar, Rounding::same(2.5), rgba(255, 255, 255, 26));
                 p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * pct as f32 / 100.0, 5.0)), Rounding::same(2.5), tone);
             }
-            ui.add_space(4.0);
+            y += 33.0;
         }
     }
 
@@ -4034,7 +4046,7 @@ impl App {
         }
         let rows = if scanned || diag_ready { game::rows(&all_culprits, disk_free, disk_total) } else { Vec::new() };
         let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), game::LIST_HEAD_H), Sense::hover());
-        let head_g = p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "\u{E7BA}  Что может мешать игре", semi(12.5), dim());
+        let head_g = p.text(pos2(h.left() + 4.0, h.center().y), Align2::LEFT_CENTER, "ЧТО МОЖЕТ МЕШАТЬ ИГРЕ", semi(10.0), rgba(244, 246, 250, 124));
         let mut right_x = h.right() - 4.0;
         if disk_total > 0.0 {
             let low = game::low_disk(disk_free, disk_total);
@@ -4188,8 +4200,9 @@ impl App {
         }
     }
 
-    /// Обзор → Управление: сеть, звук, питание и мелкие удобства Windows.
+    /// Обзор → Управление: сгруппированные карточки (переключатели, папки, сеть, питание, сворачиваемый таймер).
     fn ui_control(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         if self.ctl_at.elapsed() > Duration::from_millis(600) || self.vol.is_none() {
             self.ctl_at = Instant::now();
             self.vol = sys::volume();
@@ -4205,16 +4218,24 @@ impl App {
         let mut act = "";
         let p = ui.painter().clone();
         let red = Color32::from_rgb(0xFF, 0x6B, 0x6B);
+        let total_w = ui.available_width();
 
-        // ── круглые переключатели одной строкой: включённые залиты цветом темы
+        // ── 1) Карточка «ПЕРЕКЛЮЧАТЕЛИ»: 5 реальных состояний с широким шагом (~126 px каждое — подписи не слипаются)
         let pinned = self.last_fg != 0 && sys::is_topmost(self.last_fg);
-        let win_title: String = if self.last_fg == 0 { "нет окна".into() } else { sys::window_title(self.last_fg).chars().take(13).collect() };
+        let win_title: String = if self.last_fg == 0 {
+            "нет окна".into()
+        } else {
+            sys::window_title(self.last_fg).chars().take(16).collect()
+        };
         let bin_armed = armed == Some("bin");
-        let bin_state = if self.bin.0 == 0 { "пусто".to_string() } else if bin_armed { "ещё раз".to_string() } else { format!("{} · {:.0} МБ", self.bin.0, self.bin.1 as f64 / 1048576.0) };
-        let toggles: [(&str, &str, &str, String, bool); 8] = [
-            ("wifi", "\u{E701}", "Wi-Fi", "настройки".into(), false),
-            ("bt", "\u{E702}", "Bluetooth", "настройки".into(), false),
-            ("vpn", "\u{E705}", "VPN", "настройки".into(), false),
+        let bin_state = if self.bin.0 == 0 {
+            "пусто".to_string()
+        } else if bin_armed {
+            "ещё раз".to_string()
+        } else {
+            format!("{} · {:.0} МБ", self.bin.0, self.bin.1 as f64 / 1048576.0)
+        };
+        let toggles: [(&str, &str, &str, String, bool); 5] = [
             ("theme", "\u{E706}", "Светлая тема", if self.light_theme == Some(true) { "включена" } else { "выключена" }.into(), self.light_theme == Some(true)),
             ("awake", "\u{E7E8}", "Не засыпать", if self.awake { "включено" } else { "выключено" }.into(), self.awake),
             (
@@ -4232,114 +4253,233 @@ impl App {
             ("pin", "\u{E718}", "Поверх всех", win_title, pinned),
             ("bin", "\u{E74D}", "Корзина", bin_state, bin_armed),
         ];
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
-        let step = row.width() / toggles.len() as f32;
+        let (card1, _) = ui.allocate_exact_size(vec2(total_w, 102.0), Sense::hover());
+        glass_chip(&p, card1, R_CARD, 0.52);
+        ui_card_head(&p, card1.left() + 14.0, card1.top() + 13.0, "Переключатели");
+        let inner1 = Rect::from_min_max(pos2(card1.left() + 12.0, card1.top() + 24.0), pos2(card1.right() - 12.0, card1.bottom() - 6.0));
+        let step = inner1.width() / toggles.len() as f32;
         for (i, (id, glyph, title, state, on)) in toggles.iter().enumerate() {
-            let r = Rect::from_min_size(pos2(row.left() + step * i as f32, row.top()), vec2(step, row.height()));
+            let r = Rect::from_min_size(pos2(inner1.left() + step * i as f32, inner1.top()), vec2(step, inner1.height()));
             let resp = ui.interact(r, ui.id().with(("ctl", *id)), Sense::click());
             let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
             let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), resp.is_pointer_button_down_on(), 0.06);
             let lit = ui.ctx().animate_bool_with_time(resp.id.with("on"), *on, 0.16);
-            let c = pos2(r.center().x, r.top() + 27.0 - 1.5 * hov + 1.5 * down);
-            let rad = 22.0 + 1.5 * hov - 1.5 * down;
+            let c = pos2(r.center().x, r.top() + 22.0 - 1.5 * hov + 1.5 * down);
+            let rad = 19.5 + 1.5 * hov - 1.5 * down;
             let tone = if *id == "bin" { red } else { accent() };
-            p.circle_filled(c, rad, rgba(255, 255, 255, (20.0 + 22.0 * hov) as u8));
+            let ink_on = if lum(tone) > 0.62 { Color32::from_rgb(16, 17, 22) } else { Color32::WHITE };
+            p.circle_filled(c, rad, rgba(255, 255, 255, (18.0 + 22.0 * hov) as u8));
             if lit > 0.0 {
-                p.circle_filled(c, rad, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (lit * 225.0) as u8));
+                p.circle_filled(c, rad, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (lit * 230.0) as u8));
             }
-            p.circle_stroke(c, rad, Stroke::new(1.0_f32, rgba(255, 255, 255, 34)));
-            p.text(c, Align2::CENTER_CENTER, *glyph, FontId::proportional(17.0), mix(fg(), Color32::from_rgb(16, 14, 28), lit));
-            p.text(pos2(r.center().x, r.top() + 62.0), Align2::CENTER_CENTER, *title, semi(11.5), fg());
-            p.with_clip_rect(r).text(pos2(r.center().x, r.top() + 78.0), Align2::CENTER_CENTER, state, FontId::proportional(10.5), mix(dim(), tone, lit));
+            p.circle_stroke(c, rad, Stroke::new(1.0_f32, rgba(255, 255, 255, (28.0 + 18.0 * hov) as u8)));
+            p.text(c, Align2::CENTER_CENTER, *glyph, FontId::proportional(15.5), mix(fg(), ink_on, lit));
+            let max_tw = (step - 10.0).max(40.0);
+            p.text(pos2(r.center().x, r.top() + 52.0), Align2::CENTER_CENTER, fit_text(&p, title, semi(11.5), max_tw), semi(11.5), fg());
+            p.text(pos2(r.center().x, r.top() + 66.0), Align2::CENTER_CENTER, fit_text(&p, state, FontId::proportional(10.5), max_tw), FontId::proportional(10.5), mix(dim(), tone, lit));
             if resp.clicked() {
                 act = id;
             }
         }
 
-        // ── нижняя строка: папки слева, питание одной капсулой справа
-        ui.add_space(6.0);
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-        let cap = Rect::from_min_max(pos2(row.right() - 4.0 * 42.0 - 8.0, row.top()), row.max);
-        glass_chip(&p, cap, R_CARD, 0.55);
-        for (k, (id, glyph, name)) in [("lock", "\u{E72E}", "Блокировка"), ("sleep", "\u{E708}", "Сон"), ("restart", "\u{E777}", "Перезагрузка"), ("off", "\u{E7E8}", "Выключение")].into_iter().enumerate() {
-            let hit = Rect::from_center_size(pos2(cap.left() + 25.0 + k as f32 * 42.0, cap.center().y), vec2(38.0, 34.0));
-            let hot = armed == Some(id);
-            let tip = if hot { format!("{name}: нажмите ещё раз") } else if id == "lock" { name.to_string() } else { format!("{name} — нужно два нажатия") };
-            let resp = ui.interact(hit, ui.id().with(("pw", id)), Sense::click()).on_hover_text(tip);
-            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-            if hot {
-                p.circle_filled(hit.center(), 15.0, red);
-            } else if hov > 0.0 {
-                p.circle_filled(hit.center(), 15.0, rgba(255, 255, 255, (34.0 * hov) as u8));
-            }
-            p.text(hit.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), fg());
-            if resp.clicked() {
-                act = id;
-            }
-        }
-        let mut folders = ui.new_child(
-            egui::UiBuilder::new().max_rect(Rect::from_min_max(row.min, pos2(cap.left() - 10.0, row.bottom()))).layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        folders.label(RichText::new("Папки").color(dim()));
+        // ── 2) Две карточки рядом: «ПАПКИ» слева и «СЕТЬ» (ссылки на параметры Windows) справа — строго разделены
+        ui.add_space(10.0);
+        let (row2, _) = ui.allocate_exact_size(vec2(total_w, 70.0), Sense::hover());
+        let card_gap = 10.0;
+        let net_w = 252.0;
+        let folders_w = (total_w - net_w - card_gap).max(260.0);
+        let folders_card = Rect::from_min_size(row2.min, vec2(folders_w, row2.height()));
+        let net_card = Rect::from_min_size(pos2(folders_card.right() + card_gap, row2.top()), vec2(net_w, row2.height()));
+        glass_chip(&p, folders_card, R_CARD, 0.50);
+        glass_chip(&p, net_card, R_CARD, 0.50);
+        ui_card_head(&p, folders_card.left() + 14.0, folders_card.top() + 13.0, "Папки");
+        ui_card_head(&p, net_card.left() + 14.0, net_card.top() + 13.0, "Настройки сети");
+
         let home = std::env::var("USERPROFILE").unwrap_or_default();
-        for (name, dir) in [("Загрузки", "Downloads"), ("Документы", "Documents"), ("Рабочий стол", "Desktop"), ("Изображения", "Pictures")] {
-            if jelly(&mut folders, name).clicked() {
+        let folder_items: [(&str, &str); 4] = [
+            ("Загрузки", "Downloads"),
+            ("Документы", "Documents"),
+            ("Рабочий стол", "Desktop"),
+            ("Изображения", "Pictures"),
+        ];
+        let f_inner = Rect::from_min_max(pos2(folders_card.left() + 12.0, folders_card.top() + 27.0), pos2(folders_card.right() - 12.0, folders_card.bottom() - 11.0));
+        let f_gap = 6.0;
+        let f_raw: Vec<f32> = folder_items
+            .iter()
+            .map(|(n, _)| p.layout_no_wrap((*n).to_string(), semi(11.5), fg()).size().x + 18.0)
+            .collect();
+        let f_sum: f32 = f_raw.iter().sum();
+        let f_avail = (f_inner.width() - f_gap * (folder_items.len() - 1) as f32).max(1.0);
+        let mut fx = f_inner.left();
+        for (idx, (name, dir)) in folder_items.iter().enumerate() {
+            let bw = (f_raw[idx] / f_sum * f_avail).max(40.0);
+            let br = Rect::from_min_size(pos2(fx, f_inner.top()), vec2(bw, f_inner.height()));
+            let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(br));
+            if ui_action_btn(&mut bui, ui.id().with(("fld", idx)), name, bw, br.height(), true, false).clicked() {
                 sys::open(&format!("{home}\\{dir}"));
                 self.mode = Mode::Pill;
             }
+            fx += bw + f_gap;
         }
 
-        // ── отложить: блокировка или сон через N минут, отмена одним щелчком
-        ui.add_space(6.0);
+        let net_items: [(&str, &str, &str); 3] = [
+            ("wifi", "\u{E701}", "Wi-Fi"),
+            ("bt", "\u{E702}", "Bluetooth"),
+            ("vpn", "\u{E705}", "VPN"),
+        ];
+        let n_inner = Rect::from_min_max(pos2(net_card.left() + 12.0, net_card.top() + 27.0), pos2(net_card.right() - 12.0, net_card.bottom() - 11.0));
+        let n_gap = 6.0;
+        let n_raw: Vec<f32> = net_items
+            .iter()
+            .map(|(_, _, lbl)| p.layout_no_wrap((*lbl).to_string(), semi(11.5), fg()).size().x + 26.0)
+            .collect();
+        let n_sum: f32 = n_raw.iter().sum();
+        let n_avail = (n_inner.width() - n_gap * (net_items.len() - 1) as f32).max(1.0);
+        let mut nx = n_inner.left();
+        for (id, glyph, label) in net_items {
+            let bw = (n_raw[match id { "wifi" => 0, "bt" => 1, _ => 2 }] / n_sum * n_avail).max(40.0);
+            let br = Rect::from_min_size(pos2(nx, n_inner.top()), vec2(bw, n_inner.height()));
+            let resp = ui.interact(br, ui.id().with(("ctl-net", id)), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+            p.rect_filled(br, Rounding::same(8.0), rgba(255, 255, 255, (11.0 + 11.0 * hov) as u8));
+            p.rect_stroke(br, Rounding::same(8.0), Stroke::new(1.0_f32, rgba(255, 255, 255, (18.0 + 18.0 * hov) as u8)));
+            let tc = mix(dim(), fg(), 0.72 + 0.28 * hov);
+            let tw = p.layout_no_wrap(label.to_string(), semi(11.5), tc).size().x;
+            let sx = br.center().x - (tw + 15.0) * 0.5;
+            p.text(pos2(sx + 5.0, br.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(11.5), tc);
+            p.text(pos2(sx + 15.0, br.center().y), Align2::LEFT_CENTER, label, semi(11.5), tc);
+            if resp.clicked() {
+                act = id;
+            }
+            nx += bw + n_gap;
+        }
+
+        // ── 3) Карточка «ПИТАНИЕ»: 4 понятные кнопки с подписями и danger-подтверждением
+        ui.add_space(10.0);
+        let (pw_card, _) = ui.allocate_exact_size(vec2(total_w, 68.0), Sense::hover());
+        glass_chip(&p, pw_card, R_CARD, 0.50);
+        ui_card_head(&p, pw_card.left() + 14.0, pw_card.top() + 13.0, "Питание");
+        let pw_inner = Rect::from_min_max(pos2(pw_card.left() + 12.0, pw_card.top() + 26.0), pos2(pw_card.right() - 12.0, pw_card.bottom() - 10.0));
+        let pw_gap = 8.0;
+        let pw_w = (pw_inner.width() - pw_gap * 3.0) / 4.0;
+        for (k, (id, glyph, name, danger)) in [
+            ("lock", "\u{E72E}", "Блокировка", false),
+            ("sleep", "\u{E708}", "Сон", false),
+            ("restart", "\u{E777}", "Перезагрузка", true),
+            ("off", "\u{E7E8}", "Выключение", true),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-            let moon = Color32::from_rgb(0xB4, 0x9C, 0xFF);
-            let chip = |ui: &egui::Ui, r: Rect, key: &str, label: &str, lit: bool, tone: Color32| -> bool {
-                let resp = ui.interact(r, ui.id().with(("pt", key)), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
-                let glow = ui.ctx().animate_bool_with_time(resp.id.with("lit"), lit, 0.16);
-                glass_chip(&p, r, R_CARD, 0.4 + 0.5 * hov);
-                if glow > 0.0 {
-                    p.rect_filled(r.shrink(1.0), Rounding::same(15.0), Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), (70.0 * glow) as u8));
-                }
-                p.text(r.center(), Align2::CENTER_CENTER, label, semi(12.0), mix(mix(dim(), fg(), hov), fg(), glow));
-                resp.clicked()
+            let br = Rect::from_min_size(pos2(pw_inner.left() + k as f32 * (pw_w + pw_gap), pw_inner.top()), vec2(pw_w, pw_inner.height()));
+            let hot = armed == Some(id);
+            let shown = if hot { "Ещё раз?" } else { name };
+            let tip = if hot {
+                format!("{name}: нажмите ещё раз")
+            } else if id == "lock" {
+                name.to_string()
+            } else {
+                format!("{name} — два нажатия")
             };
-            p.text(pos2(row.left() + 4.0, row.center().y), Align2::LEFT_CENTER, "\u{E916}  Отложить", semi(12.5), dim());
-            let x0 = row.left() + 100.0;
+            let resp = ui.interact(br, ui.id().with(("pw", id)), Sense::click()).on_hover_text(tip);
+            let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
+            let (fill, border, tc) = if hot {
+                (rgba(red.r(), red.g(), red.b(), 215), Stroke::new(1.0_f32, rgba(255, 160, 160, 180)), Color32::WHITE)
+            } else if danger {
+                (
+                    mix_a(rgba(255, 255, 255, 10), rgba(235, 87, 87, 44), hov),
+                    Stroke::new(1.0_f32, mix_a(rgba(255, 255, 255, 18), rgba(255, 120, 120, 96), hov)),
+                    mix(dim(), Color32::from_rgb(0xFF, 0xA8, 0xA8), 0.25 + 0.75 * hov),
+                )
+            } else {
+                (
+                    rgba(255, 255, 255, (11.0 + 11.0 * hov) as u8),
+                    Stroke::new(1.0_f32, rgba(255, 255, 255, (18.0 + 18.0 * hov) as u8)),
+                    mix(dim(), fg(), 0.74 + 0.26 * hov),
+                )
+            };
+            p.rect_filled(br, Rounding::same(8.0), fill);
+            p.rect_stroke(br, Rounding::same(8.0), border);
+            let tw = p.layout_no_wrap(shown.to_string(), semi(11.5), tc).size().x;
+            let sx = br.center().x - (tw + 17.0) * 0.5;
+            p.text(pos2(sx + 6.0, br.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(12.5), tc);
+            p.text(pos2(sx + 17.0, br.center().y), Align2::LEFT_CENTER, shown, semi(11.5), tc);
+            if resp.clicked() {
+                act = id;
+            }
+        }
+
+        // ── 4) Сворачиваемый блок «Таймер питания»: по умолчанию свёрнут, при активном таймере показывает отсчёт
+        ui.add_space(10.0);
+        let moon = Color32::from_rgb(0xB4, 0x9C, 0xFF);
+        let sub = match self.power_timer {
+            Some((action, at, _)) => {
+                let left = at.saturating_duration_since(Instant::now()).as_secs();
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+                power_timer_label(action, left)
+            }
+            None => "блокировка или сон через 15–90 мин".to_string(),
+        };
+        let has_timer = self.power_timer.is_some();
+        let mut cancel_timer = false;
+        let mut start_timer: Option<u64> = None;
+        let mut pick_action: Option<&'static str> = None;
+        ui_accordion(ui, "ctl-power-timer", "Таймер питания", &sub, has_timer, &mut |ui| {
+            ui.add_space(8.0);
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+            let rp = ui.painter();
             match self.power_timer {
                 Some((action, at, _)) => {
                     let left = at.saturating_duration_since(Instant::now()).as_secs();
-                    let r = Rect::from_min_max(pos2(x0, row.top()), pos2(row.right() - 104.0, row.bottom()));
-                    glass_chip(&p, r, R_CARD, 0.55);
-                    p.rect_filled(r.shrink(1.0), Rounding::same(15.0), Color32::from_rgba_unmultiplied(moon.r(), moon.g(), moon.b(), 46));
-                    p.text(pos2(r.left() + 16.0, r.center().y), Align2::LEFT_CENTER, power_timer_label(action, left), semi(12.5), fg());
-                    if chip(ui, Rect::from_min_max(pos2(row.right() - 96.0, row.top()), row.max), "cancel", "Отменить", false, moon) {
-                        self.power_timer = None;
-                        self.notify("Отложенное действие отменено");
+                    let info_r = Rect::from_min_max(row.min, pos2(row.right() - 102.0, row.bottom()));
+                    rp.rect_filled(info_r, Rounding::same(8.0), Color32::from_rgba_unmultiplied(moon.r(), moon.g(), moon.b(), 36));
+                    rp.rect_stroke(info_r, Rounding::same(8.0), Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(moon.r(), moon.g(), moon.b(), 80)));
+                    rp.text(pos2(info_r.left() + 14.0, info_r.center().y), Align2::LEFT_CENTER, power_timer_label(action, left), semi(12.0), fg());
+                    let cr = Rect::from_min_max(pos2(row.right() - 94.0, row.top()), row.max);
+                    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+                    if ui_action_btn(&mut cui, ui.id().with("pt-cancel"), "Отменить", cr.width(), cr.height(), true, true).clicked() {
+                        cancel_timer = true;
                     }
-                    // секунды идут, пока страница открыта
-                    ui.ctx().request_repaint_after(Duration::from_millis(500));
                 }
                 None => {
-                    let mut x = x0;
-                    for (key, label, w) in [("lock", "Блокировка", 96.0), ("sleep", "Сон", 56.0)] {
-                        if chip(ui, Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height())), key, label, self.power_pick == key, moon) {
-                            self.power_pick = if key == "lock" { "lock" } else { "sleep" };
+                    let mut x = row.left();
+                    // Primary segmented toggle: какой режим отложить
+                    for (key, label, w) in [("lock", "Блокировка", 96.0), ("sleep", "Сон", 58.0)] {
+                        let br = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+                        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(br));
+                        let clicked = if self.power_pick == key {
+                            ui_primary_btn(&mut bui, ui.id().with(("pt-act", key)), label, w, br.height()).clicked()
+                        } else {
+                            ui_action_btn(&mut bui, ui.id().with(("pt-act", key)), label, w, br.height(), true, false).clicked()
+                        };
+                        if clicked {
+                            pick_action = Some(key);
                         }
                         x += w + 6.0;
                     }
-                    x += 10.0;
-                    let step = (row.right() - x) / 4.0;
+                    x += 12.0;
+                    let step = (row.right() - x + 6.0) / 4.0;
                     for (k, m) in [15u64, 30, 60, 90].into_iter().enumerate() {
-                        let r = Rect::from_min_size(pos2(x + step * k as f32, row.top()), vec2(step - 6.0, row.height()));
-                        if chip(ui, r, &format!("m{m}"), &format!("{m} мин"), false, accent()) {
-                            self.power_timer = Some((self.power_pick, Instant::now() + Duration::from_secs(m * 60), false));
-                            self.notify(&format!("{} через {m} мин", if self.power_pick == "sleep" { "Сон" } else { "Блокировка" }));
+                        let br = Rect::from_min_size(pos2(x + step * k as f32, row.top()), vec2(step - 6.0, row.height()));
+                        let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(br));
+                        if ui_action_btn(&mut bui, ui.id().with(("pt-m", m)), &format!("{m} мин"), br.width(), br.height(), true, false).clicked() {
+                            start_timer = Some(m);
                         }
                     }
                 }
             }
+            ui.add_space(4.0);
+        });
+        if cancel_timer {
+            self.power_timer = None;
+            self.notify("Отложенное действие отменено");
+        }
+        if let Some(key) = pick_action {
+            self.power_pick = if key == "lock" { "lock" } else { "sleep" };
+        }
+        if let Some(m) = start_timer {
+            self.power_timer = Some((self.power_pick, Instant::now() + Duration::from_secs(m * 60), false));
+            self.notify(&format!("{} через {m} мин", if self.power_pick == "sleep" { "Сон" } else { "Блокировка" }));
         }
 
         let arm = |me: &mut Self, id: &'static str| me.confirm = Some((id, Instant::now() + Duration::from_secs(4)));
@@ -4624,9 +4764,10 @@ impl App {
         }
 
         // ── правая карточка: реальные устройства вывода звука + точные бинды
-        p.text(pos2(out_card.left() + 14.0, out_card.top() + 16.0), Align2::LEFT_CENTER, "ВЫВОД ЗВУКА И БИНДЫ", semi(10.5), dim());
+        let out_head = p.text(pos2(out_card.left() + 14.0, out_card.top() + 16.0), Align2::LEFT_CENTER, "ВЫВОД ЗВУКА", semi(10.5), dim());
+        let hint_max_w = (out_card.right() - 14.0 - out_head.right() - 12.0).max(40.0);
         if let Some(hint) = &self.audio_bind_hint {
-            p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, hint, FontId::proportional(10.5), orange);
+            p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, fit_text(&p, hint, FontId::proportional(10.5), hint_max_w), FontId::proportional(10.5), orange);
         } else if self.audio_bind_target.is_some() {
             p.text(pos2(out_card.right() - 14.0, out_card.top() + 16.0), Align2::RIGHT_CENTER, "Esc / Del", FontId::proportional(10.5), accent());
         }
@@ -4879,8 +5020,8 @@ impl App {
         // что надеть и взять: до двух подсказок по ближайшим 12 часам
         let tips = weather::advice_tips(w.feels, w.wind, &w.hours);
         if !tips.is_empty() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for (kind, tip) in &tips {
                     // значок и цвет по виду подсказки (Segoe MDL2 Assets)
                     let (glyph, tint) = match kind {
@@ -5075,14 +5216,19 @@ impl App {
             return;
         }
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 100.0).max(120.0);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let clear_w = 84.0;
+            let w = (ui.available_width() - clear_w - 8.0).max(120.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.clip_query)
-                    .margin(egui::Margin::symmetric(9.0, 7.0))
-                    .hint_text(RichText::new("Поиск по буферу. Щелчок по строке копирует её снова").color(dim()))
+                    .margin(egui::Margin::symmetric(10.0, 7.0))
+                    .hint_text(RichText::new("Поиск по буферу").color(dim()))
                     .desired_width(w),
             );
-            if jelly(ui, "Очистить").on_hover_text("Убрать историю и снимки. Закреплённые записи останутся").clicked() {
+            if ui_action_btn(ui, ui.id().with("clip-clear"), "Очистить", clear_w, 30.0, true, true)
+                .on_hover_text("Убрать историю и снимки. Закреплённые записи останутся")
+                .clicked()
+            {
                 self.clips.clear();
                 self.clip_imgs.clear();
             }
@@ -5090,22 +5236,31 @@ impl App {
         // ── быстрые преобразования последней текстовой записи: результат сразу в буфер
         // считаются каждый кадр, поэтому для огромных записей полосу не показываем
         if let Some(last) = self.clips.first().or(self.cfg.pins.first()).filter(|t| t.len() <= 20_000).cloned() {
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             let mut done = None;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("\u{E8AC}").size(12.0).color(accent()));
-                ui.label(RichText::new("Последнее:").color(dim()).size(11.5));
-                for (tx, name, tip) in ClipTx::ALL {
-                    let out = clip_transform(tx, &last);
-                    let same = out == last;
-                    let sample: String = out.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
-                    let b = ui.add_enabled(!same, egui::Button::new(RichText::new(name).size(11.5)).rounding(9.0).min_size(vec2(0.0, 22.0)));
-                    if b.on_hover_text(format!("{tip}\n→ {sample}")).on_disabled_hover_text("Текст от этого не изменится").clicked() {
-                        done = Some((out, name));
-                    }
-                }
-            });
+            egui::Frame::none()
+                .fill(rgba(255, 255, 255, 7))
+                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, 16)))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        ui.label(RichText::new("\u{E8AC}").size(11.5).color(accent()));
+                        ui.label(RichText::new("ПОСЛЕДНЕЕ").font(semi(9.5)).color(rgba(244, 246, 250, 120)));
+                        for (k, (tx, name, tip)) in ClipTx::ALL.into_iter().enumerate() {
+                            let out = clip_transform(tx, &last);
+                            let same = out == last;
+                            let sample: String = out.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+                            let bw = ui.painter().layout_no_wrap(name.to_string(), semi(11.0), fg()).size().x + 18.0;
+                            let resp = ui_action_btn(ui, ui.id().with(("clip-tx", k)), name, bw, 22.0, !same, false);
+                            if resp.on_hover_text(format!("{tip}\n→ {sample}")).on_disabled_hover_text("Текст от этого не изменится").clicked() {
+                                done = Some((out, name));
+                            }
+                        }
+                    });
+                });
             if let Some((out, name)) = done {
                 self.set_clipboard(&out);
                 self.notify(&format!("«{name}» — готово, скопировано"));
@@ -5193,7 +5348,9 @@ impl App {
             .filter(|(_, c)| q.is_empty() || c.to_lowercase().contains(&q))
             .collect();
         let (mut pick, mut act, mut pin) = (None, None, None);
+        ui.add_space(6.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
             if rows.is_empty() {
                 ui.add_space(30.0);
                 ui.vertical_centered(|ui| ui.label(RichText::new("Ничего не найдено").color(dim())));
@@ -5203,7 +5360,7 @@ impl App {
                 // подвешивал страницу на каждой перерисовке
                 let hint = cached_hint(&mut self.hint_cache, c);
                 let preview: String = c.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(110).collect();
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2((ui.available_width() - 6.0).max(100.0), 34.0), Sense::click());
                 let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
                 glass_chip(ui.painter(), r, R_CTRL, 0.4 + 0.5 * hov);
                 let (glyph, color) = match &hint {
@@ -5305,15 +5462,25 @@ impl App {
         let visible = inbox_visible(&self.inbox, self.inbox_filter.as_deref());
         let (mut clear, mut toggle) = (false, None);
         ui.horizontal(|ui| {
-            ui.add_space(4.0);
-            ui.label(RichText::new(count_ru(visible.len(), ["сообщение", "сообщения", "сообщений"])).font(semi(14.0)));
-            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_space(2.0);
+            let clear_w = 84.0;
+            let count_lbl = count_ru(visible.len(), ["сообщение", "сообщения", "сообщений"]);
+            let count_w = ui.painter().layout_no_wrap(count_lbl.clone(), semi(14.0), fg()).size().x;
+            ui.label(RichText::new(count_lbl).font(semi(14.0)));
+            let mut used = count_w + 18.0;
+            let max_chips_w = (ui.available_width() - clear_w - 18.0).max(0.0);
             for (k, (app, n, c)) in by_app.iter().take(4).enumerate() {
                 let color = Color32::from_rgb(c[0], c[1], c[2]);
                 let on = self.inbox_filter.as_deref() == Some(app.as_str());
                 let label = format!("{app} {n}");
                 let tw = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.0), fg()).size().x;
-                let (r, resp) = ui.allocate_exact_size(vec2(tw + 28.0, 24.0), Sense::click());
+                let cw = tw + 28.0;
+                if used + cw > max_chips_w && k > 0 {
+                    break;
+                }
+                used += cw + 6.0;
+                let (r, resp) = ui.allocate_exact_size(vec2(cw.min(max_chips_w.max(60.0)), 24.0), Sense::click());
                 let hov = ui.ctx().animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.10);
                 let t = ui.ctx().animate_bool_with_time(ui.id().with(("inbox-chip", k, app.as_str())), on, 0.15);
                 let p = ui.painter();
@@ -5321,7 +5488,7 @@ impl App {
                 p.rect_filled(r, Rounding::same(12.0), mix(rgba(255, 255, 255, (10.0 + 14.0 * hov) as u8), color.gamma_multiply(0.35), t));
                 p.rect_stroke(r, Rounding::same(12.0), Stroke::new(1.0_f32, mix(rgba(255, 255, 255, 22), color, t)));
                 p.circle_filled(pos2(r.left() + 12.0, r.center().y), 3.5, color);
-                p.text(pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(12.0), mix(dim(), fg(), t.max(hov)));
+                p.with_clip_rect(r.shrink2(vec2(4.0, 0.0))).text(pos2(r.left() + 20.0, r.center().y), Align2::LEFT_CENTER, label, FontId::proportional(12.0), mix(dim(), fg(), t.max(hov)));
                 let tip = if on { "Показать все сообщения".to_string() } else { format!("Только {app}") };
                 if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     toggle = Some(if on { None } else { Some(app.clone()) });
@@ -5329,7 +5496,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tip = if self.inbox_filter.is_some() { "Убрать показанные сообщения этого мессенджера" } else { "Убрать все сообщения из списка" };
-                if jelly(ui, "Очистить").on_hover_text(tip).clicked() {
+                if ui_action_btn(ui, ui.id().with("inbox-clear"), "Очистить", clear_w, 26.0, true, true).on_hover_text(tip).clicked() {
                     clear = true;
                 }
             });
@@ -5489,24 +5656,37 @@ impl App {
         let mut side = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(x, row.top() + 74.0), row.max)));
         let marked = !self.shot_marks.is_empty();
         side.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             if marked {
-                // разметка есть — сначала её кнопки, красным
                 let n = self.shot_marks.len();
-                if jelly(ui, &format!("Применить ({n})")).on_hover_text("Нарисовать рамки на снимке, сохранить файл и снова положить в буфер").clicked() {
+                let lbl = format!("Применить ({n})");
+                let bw = ui.painter().layout_no_wrap(lbl.clone(), semi(11.5), fg()).size().x + 24.0;
+                if ui_primary_btn(ui, ui.id().with("shot-apply"), &lbl, bw, 30.0)
+                    .on_hover_text("Нарисовать рамки на снимке, сохранить файл и снова положить в буфер")
+                    .clicked()
+                {
                     act = Some("apply");
                 }
-                if jelly(ui, "Отменить").on_hover_text("Убрать последнюю рамку").clicked() {
+                if ui_action_btn(ui, ui.id().with("shot-undo"), "Отменить", 84.0, 30.0, true, false)
+                    .on_hover_text("Убрать последнюю рамку")
+                    .clicked()
+                {
                     act = Some("undo");
                 }
             }
-            for (id, label, tip) in [
-                ("text", "Скопировать текст", "Распознать текст на снимке и положить его в буфер обмена"),
-                ("open", "Открыть", "Открыть снимок в программе просмотра"),
-                ("folder", "Показать в папке", "Открыть папку со снимком"),
-                ("shelf", "На полку", "Положить снимок на полку острова"),
-                ("delete", "Удалить", "Удалить файл снимка"),
+            for (id, label, tip, primary, danger) in [
+                ("text", "Скопировать текст", "Распознать текст на снимке и положить его в буфер обмена", !marked, false),
+                ("open", "Открыть", "Открыть снимок в программе просмотра", false, false),
+                ("folder", "Показать в папке", "Открыть папку со снимком", false, false),
+                ("delete", "Удалить", "Удалить файл снимка", false, true),
             ] {
-                if jelly(ui, label).on_hover_text(tip).clicked() {
+                let bw = ui.painter().layout_no_wrap(label.to_string(), semi(11.5), fg()).size().x + 24.0;
+                let resp = if primary {
+                    ui_primary_btn(ui, ui.id().with(("shot-b", id)), label, bw, 30.0)
+                } else {
+                    ui_action_btn(ui, ui.id().with(("shot-b", id)), label, bw, 30.0, true, danger)
+                };
+                if resp.on_hover_text(tip).clicked() {
                     act = Some(id);
                 }
             }
@@ -5579,7 +5759,6 @@ impl App {
                 let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
                 self.mode = Mode::Pill;
             }
-            Some("shelf") => {}
             Some("delete") => {
                 let mut files = self.shot_card.as_ref().map(|c| c.earlier.clone()).unwrap_or_default();
                 files.push(path);
@@ -5635,98 +5814,10 @@ impl App {
                     add(ui);
                 });
         };
-        let accordion = |ui: &mut egui::Ui, id_key: &str, title: &str, subtitle: &str, default_open: bool, add: &mut dyn FnMut(&mut egui::Ui)| {
-            let id = ui.id().with(("acc", id_key));
-            let h_id = id.with("full_h");
-            let mut open = ui.ctx().data_mut(|d| *d.get_temp_mut_or(id, default_open));
-            let raw_t = ui.ctx().animate_bool_with_time(id.with("anim"), open, 0.22);
-            let ease = 1.0 - (1.0 - raw_t).powi(3);
-            egui::Frame::none()
-                .fill(rgba(255, 255, 255, if open { 9 } else { 7 }))
-                .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, if open { 22 } else { 15 })))
-                .rounding(Rounding::same(14.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 2.0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let (hr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-                    let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
-                    let p = ui.painter();
-                    let title_col = mix(fg(), Color32::WHITE, 0.25 * hov);
-                    p.text(pos2(hr.left(), hr.top() + if subtitle.is_empty() { 21.0 } else { 15.0 }), Align2::LEFT_CENTER, title, semi(12.5), title_col);
-                    if !subtitle.is_empty() {
-                        p.text(pos2(hr.left(), hr.top() + 29.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(10.5), dim());
-                    }
-                    // Вращающаяся стрелка-шеврон (плавный поворот от 0° до 90°)
-                    let cc = pos2(hr.right() - 7.0, hr.center().y);
-                    let ang = std::f32::consts::FRAC_PI_2 * ease;
-                    let (sn, cs) = ang.sin_cos();
-                    let rot = |v: Vec2| cc + vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
-                    let chev_col = mix(dim(), fg(), 0.55 + 0.45 * hov);
-                    p.line_segment([rot(vec2(-2.2, -4.0)), rot(vec2(2.2, 0.0))], Stroke::new(1.5_f32, chev_col));
-                    p.line_segment([rot(vec2(2.2, 0.0)), rot(vec2(-2.2, 4.0))], Stroke::new(1.5_f32, chev_col));
-                    if resp.clicked() {
-                        open = !open;
-                        ui.ctx().data_mut(|d| d.insert_temp(id, open));
-                    }
-                    if raw_t > 0.005 {
-                        let full_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(160.0);
-                        let vis_h = (full_h * ease).max(1.0);
-                        let (dr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                        let da = (13.0 * ease) as u8;
-                        ui.painter().line_segment([pos2(dr.left(), dr.center().y), pos2(dr.right(), dr.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, da)));
-                        let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), vis_h), Sense::hover());
-                        let clip = slot;
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(slot.min, vec2(slot.width(), full_h.max(600.0)))));
-                        if raw_t < 0.999 {
-                            child.set_clip_rect(clip.intersect(ui.clip_rect()));
-                        } else {
-                            child.set_clip_rect(ui.clip_rect());
-                        }
-                        child.set_opacity(ease);
-                        child.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        let top_y = child.cursor().top();
-                        add(&mut child);
-                        child.add_space(4.0);
-                        let measured = (child.min_rect().bottom() - top_y + 2.0).max(1.0);
-                        if (measured - full_h).abs() > 0.5 && raw_t >= 0.05 {
-                            ui.ctx().data_mut(|d| d.insert_temp(h_id, measured));
-                        }
-                        if raw_t < 0.999 {
-                            ui.ctx().request_repaint();
-                        }
-                    }
-                });
-        };
-        let div = |ui: &mut egui::Ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
-        };
-        let action_btn = |ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32, enabled: bool, danger: bool| -> egui::Response {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, h), if enabled { Sense::click() } else { Sense::hover() });
-            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered() && enabled, 0.10);
-            let p = ui.painter();
-            let (fill, border, text_c) = if !enabled {
-                (rgba(255, 255, 255, 6), rgba(255, 255, 255, 10), rgba(244, 246, 250, 72))
-            } else if danger {
-                (mix_a(rgba(255, 255, 255, 10), rgba(235, 87, 87, 46), hov), mix_a(rgba(255, 255, 255, 18), rgba(255, 120, 120, 90), hov), mix(dim(), Color32::from_rgb(0xFF, 0xA8, 0xA8), hov))
-            } else {
-                (rgba(255, 255, 255, (11.0 + 11.0 * hov) as u8), rgba(255, 255, 255, (18.0 + 18.0 * hov) as u8), mix(dim(), fg(), 0.72 + 0.28 * hov))
-            };
-            p.rect_filled(r, Rounding::same(8.0), fill);
-            p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
-            p.text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), text_c);
-            resp
-        };
-        let primary_btn = |ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32| -> egui::Response {
-            let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
-            let a = accent();
-            let ink = if lum(a) > 0.62 { Color32::from_rgb(18, 19, 24) } else { Color32::WHITE };
-            ui.painter().rect_filled(r, Rounding::same(8.0), mix(a, Color32::WHITE, 0.12 * hov));
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), ink);
-            resp
-        };
+        let accordion = ui_accordion;
+        let div = ui_divider;
+        let action_btn = ui_action_btn;
+        let primary_btn = ui_primary_btn;
         let in_season = {
             use chrono::Datelike;
             let d = chrono::Local::now();
@@ -6313,9 +6404,11 @@ impl App {
             }
         }
         if s.battery.is_some() {
-            ui.label(RichText::new(format!("Компьютер работает {d} д {h} ч {m} мин без перезагрузки")).color(dim()));
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Компьютер работает {d} д {h} ч {m} мин без перезагрузки")).size(11.5).color(dim()));
+            ui.add_space(2.0);
         }
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
         // список программ обновляется раз в три секунды в отдельном потоке, чтобы панель не подтормаживала
         if self.procs_at.elapsed() > Duration::from_secs(3) {
@@ -6385,9 +6478,9 @@ impl App {
         }
         let legend = pos2(left.left() + 14.0, left.bottom() - 13.0);
         p.circle_filled(legend + vec2(4.0, 0.0), 3.5, blue);
-        p.text(legend + vec2(13.0, 0.0), Align2::LEFT_CENTER, "процессор", FontId::proportional(11.0), dim());
-        p.circle_filled(legend + vec2(92.0, 0.0), 3.5, accent());
-        p.text(legend + vec2(101.0, 0.0), Align2::LEFT_CENTER, "память", FontId::proportional(11.0), dim());
+        let cpu_r = p.text(legend + vec2(12.0, 0.0), Align2::LEFT_CENTER, "CPU", FontId::proportional(10.5), dim());
+        p.circle_filled(pos2(cpu_r.right() + 14.0, legend.y), 3.5, accent());
+        p.text(pos2(cpu_r.right() + 22.0, legend.y), Align2::LEFT_CENTER, "RAM", FontId::proportional(10.5), dim());
 
         // ----- кто занимает память
         glass_chip(&p, right, R_CARD, 0.45);
@@ -6576,8 +6669,8 @@ impl App {
             // примеры: щелчок подставляет запрос
             let mut pick: Option<&str> = None;
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for (glyph, text) in [("\u{E916}", "таймер 5"), ("\u{E823}", "напомни через 15 мин чай"), ("\u{E73E}", "дело купить хлеб"), ("\u{E787}", "до нового года")] {
                     let label = format!("{glyph}  {}", text.trim());
                     let w = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(12.5), fg()).size().x + 20.0;
@@ -7430,7 +7523,7 @@ impl eframe::App for App {
                             match (self.lens_draw.is_some(), self.mode == Mode::Pill) {
                                 (true, true) => 0.48 - 0.34 * t,
                                 // открытая панель: плотное матовое стекло, чтобы текст с фона не мешал читать
-                                (true, false) => (0.92 - 0.18 * t).clamp(0.72, 0.92),
+                                (true, false) => (0.94 - 0.14 * t).clamp(0.80, 0.94),
                                 // без снимка фона на светлых обоях пилюля серела — держим плотный тёмный корпус
                                 (false, true) => if theme().flat { 0.94 } else { 0.96 - 0.14 * t },
                                 // без снимка фона размытия нет, поэтому плотный обсидиановый корпус без чужого текста
@@ -8021,7 +8114,7 @@ impl App {
                 let pins_extra = if self.cfg.apps.is_empty() { 0.0 } else { 42.0 };
                 422.0 + feed_extra + pins_extra
             }
-            Tab::Control => 296.0,
+            Tab::Control => 410.0,
             Tab::Pult => self.pult_height(),
             Tab::Sound => 428.0,
             Tab::Music => 396.0,
@@ -10603,6 +10696,113 @@ mod slim_tests {
 
 fn lum(c: Color32) -> f32 {
     (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0
+}
+
+fn ui_divider(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment([pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, 11)));
+}
+
+fn ui_card_head(p: &egui::Painter, x: f32, y: f32, text: &str) {
+    p.text(pos2(x, y), Align2::LEFT_CENTER, text.to_uppercase(), semi(10.0), rgba(244, 246, 250, 124));
+}
+
+fn ui_action_btn(ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32, enabled: bool, danger: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), if enabled { Sense::click() } else { Sense::hover() });
+    let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered() && enabled, 0.10);
+    let p = ui.painter();
+    let (fill, border, text_c) = if !enabled {
+        (rgba(255, 255, 255, 6), rgba(255, 255, 255, 10), rgba(244, 246, 250, 72))
+    } else if danger {
+        (
+            mix_a(rgba(255, 255, 255, 10), rgba(235, 87, 87, 46), hov),
+            mix_a(rgba(255, 255, 255, 18), rgba(255, 120, 120, 96), hov),
+            mix(dim(), Color32::from_rgb(0xFF, 0xA8, 0xA8), hov),
+        )
+    } else {
+        (
+            rgba(255, 255, 255, (11.0 + 11.0 * hov) as u8),
+            rgba(255, 255, 255, (18.0 + 18.0 * hov) as u8),
+            mix(dim(), fg(), 0.72 + 0.28 * hov),
+        )
+    };
+    p.rect_filled(r, Rounding::same(8.0), fill);
+    p.rect_stroke(r, Rounding::same(8.0), Stroke::new(1.0_f32, border));
+    p.text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), text_c);
+    resp
+}
+
+fn ui_primary_btn(ui: &mut egui::Ui, id: Id, label: &str, w: f32, h: f32) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
+    let a = accent();
+    let ink = if lum(a) > 0.62 { Color32::from_rgb(18, 19, 24) } else { Color32::WHITE };
+    ui.painter().rect_filled(r, Rounding::same(8.0), mix(a, Color32::WHITE, 0.12 * hov));
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, semi(11.5), ink);
+    resp
+}
+
+fn ui_accordion(ui: &mut egui::Ui, id_key: &str, title: &str, subtitle: &str, default_open: bool, add: &mut dyn FnMut(&mut egui::Ui)) {
+    let id = ui.id().with(("acc", id_key));
+    let h_id = id.with("full_h");
+    let mut open = ui.ctx().data_mut(|d| *d.get_temp_mut_or(id, default_open));
+    let raw_t = ui.ctx().animate_bool_with_time(id.with("anim"), open, 0.22);
+    let ease = 1.0 - (1.0 - raw_t).powi(3);
+    egui::Frame::none()
+        .fill(rgba(255, 255, 255, if open { 9 } else { 7 }))
+        .stroke(Stroke::new(1.0_f32, rgba(255, 255, 255, if open { 22 } else { 15 })))
+        .rounding(Rounding::same(14.0))
+        .inner_margin(egui::Margin::symmetric(14.0, 2.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let (hr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+            let hov = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.10);
+            let p = ui.painter();
+            let title_col = mix(fg(), Color32::WHITE, 0.25 * hov);
+            p.text(pos2(hr.left(), hr.top() + if subtitle.is_empty() { 21.0 } else { 15.0 }), Align2::LEFT_CENTER, title, semi(12.5), title_col);
+            if !subtitle.is_empty() {
+                p.text(pos2(hr.left(), hr.top() + 29.0), Align2::LEFT_CENTER, subtitle, FontId::proportional(10.5), dim());
+            }
+            let cc = pos2(hr.right() - 7.0, hr.center().y);
+            let ang = std::f32::consts::FRAC_PI_2 * ease;
+            let (sn, cs) = ang.sin_cos();
+            let rot = |v: Vec2| cc + vec2(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+            let chev_col = mix(dim(), fg(), 0.55 + 0.45 * hov);
+            p.line_segment([rot(vec2(-2.2, -4.0)), rot(vec2(2.2, 0.0))], Stroke::new(1.5_f32, chev_col));
+            p.line_segment([rot(vec2(2.2, 0.0)), rot(vec2(-2.2, 4.0))], Stroke::new(1.5_f32, chev_col));
+            if resp.clicked() {
+                open = !open;
+                ui.ctx().data_mut(|d| d.insert_temp(id, open));
+            }
+            if raw_t > 0.005 {
+                let full_h = ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(160.0);
+                let vis_h = (full_h * ease).max(1.0);
+                let (dr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                let da = (13.0 * ease) as u8;
+                ui.painter().line_segment([pos2(dr.left(), dr.center().y), pos2(dr.right(), dr.center().y)], Stroke::new(1.0_f32, rgba(255, 255, 255, da)));
+                let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), vis_h), Sense::hover());
+                let clip = slot;
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(slot.min, vec2(slot.width(), full_h.max(600.0)))));
+                if raw_t < 0.999 {
+                    child.set_clip_rect(clip.intersect(ui.clip_rect()));
+                } else {
+                    child.set_clip_rect(ui.clip_rect());
+                }
+                child.set_opacity(ease);
+                child.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let top_y = child.cursor().top();
+                add(&mut child);
+                child.add_space(4.0);
+                let measured = (child.min_rect().bottom() - top_y + 2.0).max(1.0);
+                if (measured - full_h).abs() > 0.5 && raw_t >= 0.05 {
+                    ui.ctx().data_mut(|d| d.insert_temp(h_id, measured));
+                }
+                if raw_t < 0.999 {
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
 }
 
 fn switch_row(ui: &mut egui::Ui, on: &mut bool, title: &str, hint: &str) -> bool {

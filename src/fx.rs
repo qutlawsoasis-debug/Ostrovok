@@ -244,7 +244,23 @@ void main() {
         vec2 uvR = clamp(uv + disp, 0.002, 0.998);
         vec2 uvG = clamp(uv, 0.002, 0.998);
         vec2 uvB = clamp(uv - disp, 0.002, 0.998);
-        col = vec3(texture(u_tex, uvR).r, texture(u_tex, uvG).g, texture(u_tex, uvB).b);
+        if (u_dim > 0.65) {
+            // 9-точечное матовое размытие фона для открытых панелей — текст позади не мешает чтению.
+            vec2 step = 3.2 / size;
+            vec3 c0 = vec3(texture(u_tex, uvR).r, texture(u_tex, uvG).g, texture(u_tex, uvB).b);
+            vec3 acc = c0 * 0.24;
+            acc += texture(u_tex, clamp(uv + vec2( step.x,  0.0), 0.002, 0.998)).rgb * 0.12;
+            acc += texture(u_tex, clamp(uv + vec2(-step.x,  0.0), 0.002, 0.998)).rgb * 0.12;
+            acc += texture(u_tex, clamp(uv + vec2( 0.0,  step.y), 0.002, 0.998)).rgb * 0.12;
+            acc += texture(u_tex, clamp(uv + vec2( 0.0, -step.y), 0.002, 0.998)).rgb * 0.12;
+            acc += texture(u_tex, clamp(uv + vec2( step.x,  step.y), 0.002, 0.998)).rgb * 0.07;
+            acc += texture(u_tex, clamp(uv + vec2(-step.x,  step.y), 0.002, 0.998)).rgb * 0.07;
+            acc += texture(u_tex, clamp(uv + vec2( step.x, -step.y), 0.002, 0.998)).rgb * 0.07;
+            acc += texture(u_tex, clamp(uv + vec2(-step.x, -step.y), 0.002, 0.998)).rgb * 0.07;
+            col = acc;
+        } else {
+            col = vec3(texture(u_tex, uvR).r, texture(u_tex, uvG).g, texture(u_tex, uvB).b);
+        }
         float g = dot(col, vec3(0.299, 0.587, 0.114));
         col = mix(vec3(g), col, 1.24);
         vec3 adaptTint = mix(u_tint * 1.35 + 0.015, u_tint * 0.95 + 0.005, rel.y);
