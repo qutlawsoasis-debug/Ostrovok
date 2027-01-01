@@ -3,11 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Островок — живая панель для Windows</title>
-<meta name="description" content="Островок — панель-остров в верхней части экрана Windows: часы, музыка с караоке, живая погода, звук и бинды, пинг в играх, буфер обмена и уведомления. Бесплатно, с открытым кодом.">
-<meta property="og:title" content="Островок — живая панель для Windows">
-<meta property="og:description" content="Маленькая пилюля наверху экрана, которая раскрывается в панель с инструментами.">
+<title>Островок (Ostrovok) — Dynamic Island для Windows 10/11</title>
+<meta name="description" content="Островок (Ostrovok) — живая панель-остров (Dynamic Island) для Windows 10 и 11 на Rust: караоке с синхронизацией, GPU-дождь с преломлением, микшер и бинды вывода звука, диагностика драйверов и пинга, виджеты, погода, умный буфер и OCR. Бесплатно, код открыт для просмотра.">
+<meta name="keywords" content="Ostrovok, Островок, Dynamic Island Windows, dynamic island windows 11, notch windows, rust egui desktop widget, живая панель windows, караоке windows, микшер громкости, переключение наушников горячими клавишами, пинг в играх, OCR скриншот">
+<link rel="canonical" href="https://qutlawsoasis-debug.github.io/Ostrovok/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://qutlawsoasis-debug.github.io/Ostrovok/">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="Островок — Dynamic Island для Windows 10 и 11">
+<meta property="og:description" content="Маленькая пилюля наверху экрана с караоке, GPU-дождём, микшером, биндами звука, пингом и диагностикой драйверов. Один файл на Rust.">
 <meta property="og:image" content="https://qutlawsoasis-debug.github.io/Ostrovok/home.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Ostrovok — Dynamic Island for Windows">
+<meta name="twitter:description" content="Live karaoke lyrics, GPU rain refraction, audio output hotkeys, per-app radial mixer, ping & driver update checker, widgets & OCR in one Rust executable.">
+<meta name="twitter:image" content="https://qutlawsoasis-debug.github.io/Ostrovok/home.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Ostrovok (Островок)",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "description": "Dynamic Island desktop overlay for Windows written in Rust (egui + OpenGL): live synced karaoke lyrics, GPU rain refraction, per-app radial audio mixer, audio output hotkeys, gaming ping and driver update diagnostics, desktop widgets, weather, smart clipboard and OCR.",
+  "url": "https://qutlawsoasis-debug.github.io/Ostrovok/",
+  "downloadUrl": "https://github.com/qutlawsoasis-debug/Ostrovok/releases/latest",
+  "image": "https://qutlawsoasis-debug.github.io/Ostrovok/home.png",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  }
+}
+</script>
 <link rel="icon" href="icon.png">
 <style>
 :root{
@@ -177,7 +205,7 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
     </a>
     <a class="btn ghost" href="https://github.com/qutlawsoasis-debug/Ostrovok">Исходный код</a>
   </div>
-  <p class="note rise">Бесплатно, открытый код, один файл. Права администратора не нужны, обновляется сам.</p>
+  <p class="note rise">Бесплатно · код открыт для просмотра · один файл. Права администратора не нужны, обновляется сам.</p>
   <div class="shot rise" id="shot"><!-- снимок: home.png --><img src="home.png" alt="Раскрытая панель Островка: время, музыка с караоке, погода, загрузка компьютера, быстрые действия" width="782" height="465"></div>
 </header>
 
@@ -192,10 +220,10 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffd59a,#e89a2c)"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></div><h3>Звук и точные бинды</h3><p>Микшер громкости по программам и глобальные горячие клавиши для точного переключения между колонками и наушниками.</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffc58f,#f0743a)"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Уведомления</h3><p>Telegram, Discord и WhatsApp всплывают в пилюле со значком непрочитанных. Пропущенные — списком с фильтром по мессенджеру.</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8e6ff,#3a9fd8)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></div><h3>Умный буфер</h3><p>История с поиском, булавками и миниатюрами картинок. Подсказки для ссылок, цветов и примеров, перевод раскладки и транслит.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffb3d1,#e8508c)"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></div><h3>Игры и пинг</h3><p>Пинг до роутера и интернета, джиттер, потери пакетов, сводка после катки и уведомления о бесплатных раздачах Steam и Epic.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9ff0bd,#25b866)"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20m-4.9-7.1L6.9 19.1m0-14.2 10.2 14.2"/></svg></div><h3>Новогодний режим</h3><p>Тихий снег на экране (выключается в играх), сугробы по верхнему краю окон и тонкая гирлянда над панелью задач.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffa8a8,#e85050)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg></div><h3>Пульт и питание</h3><p>«Не беспокоить», яркость монитора (DDC/CI), заряд батареи и Bluetooth, блокировка, сон и отложенные действия.</p></div>
-      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c3cbe0,#6b7491)"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Система и совместимость</h3><p>Монитор CPU, памяти и сети, 5 тем (включая OLED), прилипание к краям экрана и режим совместимости для AMD/Intel.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffb3d1,#e8508c)"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></div><h3>Игры, пинг и драйверы</h3><p>Пинг до роутера и интернета, джиттер, проверка обновлений драйверов (GPU, сеть, звук, чипсет), частота экрана, ОЗУ и бесплатные раздачи Steam/Epic.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#9ff0bd,#25b866)"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20m-4.9-7.1L6.9 19.1m0-14.2 10.2 14.2"/></svg></div><h3>Новогодний режим</h3><p>Плавный снег 60 fps на рабочем столе (выключается в играх), сугробы по верхнему краю окон и тонкая гирлянда над панелью задач.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#ffa8a8,#e85050)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg></div><h3>Пульт и питание</h3><p>«Не беспокоить», яркость монитора (DDC/CI), заряд батареи и Bluetooth, блокировка, сон и сворачиваемый таймер питания.</p></div>
+      <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#c3cbe0,#6b7491)"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><h3>Темы, виджеты и AMD/Intel</h3><p>9 сдержанных тем (включая OLED), свои цвета, виджеты рабочего стола, матовый блюр и режим совместимости для AMD/Intel.</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#b8c4ff,#5868e8)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></div><h3>Быстрая сводка</h3><p>Время, погода, музыка, кольца нагрузки, громкость, микрофон и ряд быстрых кнопок: снимок, микшер, пинг, буфер и «Не бесп.».</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#a8f0ff,#22a7c7)"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></div><h3>Снимки и OCR</h3><p>Снимок области с разметкой рамками без изменения исходника и распознавание текста прямо из карточки или истории буфера.</p></div>
       <div class="card glass rise"><div class="ic" style="background:linear-gradient(160deg,#e3c8ff,#9b5cf0)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div><h3>Строка поиска</h3><p>Alt + Пробел: запуск программ (даже в другой раскладке), быстрый калькулятор, открытие сайтов и поиск в Google.</p></div>
@@ -207,8 +235,8 @@ footer a{color:var(--dim);text-decoration:none}footer a:hover{color:var(--ink)}
   <div class="wrap" style="text-align:center">
     <div class="kicker rise">Характер</div>
     <h2 class="rise">У острова есть лицо</h2>
-    <p class="lead rise" style="margin:0 auto">Шесть персонажей на выбор. Они следят за курсором, моргают, танцуют под музыку, радуются сообщениям и засыпают ночью. Щелчок по персонажу меняет его настроение.</p>
-    <img class="rise" src="characters.png" alt="Персонажи: Глазки, Робот, Кот, Призрак, Слайм, Лисёнок" loading="lazy" style="width:100%;max-width:1000px;margin-top:34px;border-radius:24px">
+    <p class="lead rise" style="margin:0 auto">Восемь персонажей на выбор с живым превью. Они следят за курсором, моргают, танцуют под музыку, радуются сообщениям и засыпают ночью. Щелчок по персонажу меняет его настроение.</p>
+    <img class="rise" src="characters.png" alt="Персонажи: Глазки, Робот, Кот, Призрак, Слайм, Лисёнок, Панда, Совушка" loading="lazy" style="width:100%;max-width:1000px;margin-top:34px;border-radius:24px">
   </div>
 </section>
 

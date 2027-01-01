@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://qutlawsoasis-debug.github.io/Ostrovok/sitemap.xml
